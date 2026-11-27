@@ -1,0 +1,69 @@
+# ------------------------- 敏感信息 -------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+secrets.json
+settings.json
+
+# ------------------------- 本地配置 -------------------------
+# 个人机器上的 Whisper 运行目录、模型路径等
+whisper-service/config.local.ps1
+whisper-service/config.local.json
+
+# ------------------------- Whisper 运行时与模型 -------------------------
+# setup.ps1 默认把 Python 环境、模型、临时目录放在这里
+whisper-service/runtime/
+whisper-local/
+models/
+venv/
+.venv/
+
+# 常见模型权重格式
+*.bin
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.gguf
+*.ckpt
+
+# ------------------------- 生成产物 -------------------------
+# native host 安装时编译/生成的产物（由 install-native-host.ps1 重新生成）
+whisper-service/native-host/VsaWhisperHost.exe
+whisper-service/native-host/com.vsa.whisper_launcher.json
+*.exe
+*.dll
+
+# ------------------------- 日志与缓存 -------------------------
+*.log
+logs/
+tmp/
+temp/
+.cache/
+__pycache__/
+*.pyc
+*.pyo
+node_modules/
+
+# ------------------------- 测试音视频 -------------------------
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.aac
+*.ogg
+*.mp4
+*.mkv
+*.mov
+*.webm
+
+# ------------------------- 编辑器 / 系统 -------------------------
+.vscode/
+.trae/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

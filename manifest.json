@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "B站视频 AI 助手",
+  "version": "1.0.6",
+  "description": "自动读取 B 站视频字幕，用 DeepSeek 生成内容总结，并可基于视频内容提问。",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage", "nativeMessaging"],
+  "host_permissions": [
+    "https://api.bilibili.com/*",
+    "https://*.hdslb.com/*",
+    "https://api.deepseek.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.bilibili.com/video/*"],
+      "js": ["src/page-bridge.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.bilibili.com/video/*"],
+      "js": ["src/lib/core.js", "src/lib/bili.js", "src/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_ui": {
+    "page": "src/options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "B站视频 AI 助手"
+  }
+}

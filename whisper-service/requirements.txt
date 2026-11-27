@@ -1,0 +1,4 @@
+faster-whisper>=1.1.0,<2
+nvidia-cublas-cu12>=12.4,<13
+nvidia-cudnn-cu12>=9.1,<10
+nvidia-cuda-runtime-cu12>=12.4,<13

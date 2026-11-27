@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B站视频 AI 助手 · 设置</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="page-head">
+      <div class="logo">AI</div>
+      <div>
+        <h1>B站视频 AI 助手</h1>
+        <p class="sub">字幕总结 · 视频问答 · 本地 Whisper 语音转写</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>DeepSeek API</h2>
+        <span class="tag">必填</span>
+      </div>
+      <p class="desc">API Key 只保存在本机浏览器的扩展存储里，仅用于请求 DeepSeek 官方接口，不会写进代码。生成总结或回答问题时，相关字幕文本会发送给 DeepSeek；音频转写全程在本机完成，不会上传。</p>
+      <label class="field">
+        <span>API Key</span>
+        <div class="inline">
+          <input id="api-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+          <button type="button" id="toggle-key" class="btn ghost">显示</button>
+        </div>
+        <em>获取地址：<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">platform.deepseek.com</a></em>
+      </label>
+      <label class="field">
+        <span>模型</span>
+        <input id="model" type="text" placeholder="deepseek-flash" autocomplete="off" spellcheck="false">
+        <em>默认 deepseek-flash（当前为 DeepSeek-V4.1-Flash-1017）；需要更强推理可改为 deepseek-v4-pro。旧的 deepseek-chat / deepseek-reasoner 已于 2026-07-24 停用。</em>
+      </label>
+      <div class="config-box">
+        <label class="check">
+          <input id="detailed-mode" type="checkbox">
+          <span>详细模式（生成更长的分段笔记）</span>
+        </label>
+        <p class="hint">短字幕会输出更多要点，每条 2～4 句并保留时间点；长视频保留每段 3～8 条笔记，按时间段分组折叠，顶部另给总览。详细总结体积更大、生成更慢，请留意下方本地存储占用。</p>
+      </div>
+      <div class="row">
+        <button type="button" id="save" class="btn primary">保存设置</button>
+        <button type="button" id="test" class="btn">测试连接</button>
+        <span id="save-status" class="status"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>本地 Whisper 语音转写</h2>
+        <span class="tag soft">可选</span>
+      </div>
+      <p class="desc">
+        没有字幕的视频可以走本地语音识别。模型与运行时默认位于 <code>whisper-service\runtime</code>（可通过 WHISPER_HOME 环境变量或 <code>config.local.ps1</code> 修改），
+        音频和转写中间文件在任务结束后立即删除；扩展只接收最终文本，且文本只存在于当前页面内存，不会写入磁盘。
+        服务会记录每次转写的分段耗时（下载/解码、模型加载、转写），可在下方查看。
+      </p>
+      <label class="field">
+        <span>本地服务地址</span>
+        <input id="service-url" type="text" placeholder="http://127.0.0.1:8765" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="row">
+        <button type="button" id="check-service" class="btn">检测服务</button>
+        <button type="button" id="launch-service" class="btn">启动本地服务</button>
+        <span id="service-status" class="status"></span>
+      </div>
+      <div id="launch-status" class="status"></div>
+      <div id="service-info" class="info-grid" hidden></div>
+
+      <div class="config-box">
+        <label class="check">
+          <input id="speed-mode" type="checkbox">
+          <span>速度模式（批处理推理 + beam=1）</span>
+        </label>
+        <p class="hint">建议开启。8GB 显存（如 RTX 4070 Laptop）建议批大小 4；显存不足会自动降到 2/1，仍不足会改回普通推理并记录降级原因。</p>
+        <div class="inline-2">
+          <label class="field">
+            <span>批大小</span>
+            <input id="batch-size" type="number" min="1" max="16" step="1" value="4">
+          </label>
+          <label class="field">
+            <span>模型保活（分钟）</span>
+            <input id="keep-alive" type="number" min="0" max="1440" step="1" value="15">
+            <em>0 表示不自动卸载；默认 15 分钟保持现状。</em>
+          </label>
+          <label class="field">
+            <span>无任务自动退出（分钟）</span>
+            <input id="idle-exit" type="number" min="0" max="1440" step="1" value="12">
+            <em>默认 12 分钟；任务进行中不会退出，0 表示不退出。</em>
+          </label>
+        </div>
+        <div class="row">
+          <button type="button" id="save-service-config" class="btn primary">保存到本地服务</button>
+          <span id="config-status" class="status"></span>
+        </div>
+      </div>
+
+      <div class="row">
+        <button type="button" id="load-stats" class="btn">查看耗时统计</button>
+        <span id="stats-status" class="status"></span>
+      </div>
+      <div id="stats-box" class="stats-box" hidden></div>
+
+      <details class="details">
+        <summary>服务怎么启动？</summary>
+        <p><strong>推荐：安装一次启动助手（无需管理员）。</strong>双击下面这个文件即可；之后点视频面板里的「语音转写」时，如果本地服务离线，扩展会自动拉起服务：</p>
+        <pre>whisper-service\install-native-host.cmd</pre>
+        <p>启动助手只负责启动服务，启动后立即退出，不常驻、不联网。卸载可双击同目录的 <code>uninstall-native-host.cmd</code>。目前启动助手注册到 Edge；Chrome 可手动启动服务，或按 README 调整注册表项。</p>
+        <p>也可以随时手动双击启动（兜底方式）：</p>
+        <pre>whisper-service\启动语音转写.cmd</pre>
+        <p>会打开一个命令行窗口运行服务，保持窗口开启即可；关掉窗口即停止。运行目录默认：<code>whisper-service\runtime</code>，其中包含模型、Python 环境和临时目录；临时目录每个任务结束都会清空。</p>
+      </details>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>本地保存的总结</h2>
+        <span id="storage-size" class="tag soft">—</span>
+      </div>
+      <p class="desc">只保存总结文本，不保存音频、字幕和转写原稿。默认最多保留 50 条，存放于浏览器扩展本地存储，可随时删除。详细模式的总结体积明显更大，如果介意存储占用，可以随时删除或清空。</p>
+      <div id="summary-list" class="summary-list"></div>
+      <div class="row">
+        <button type="button" id="clear-summaries" class="btn danger">清空全部总结</button>
+      </div>
+    </section>
+
+    <footer class="page-foot">生成物原则：用完即删。音频与中间文件不长期保留，只有总结会被保存，并且可以在这里看见和清理。<span id="ext-version" class="build"></span></footer>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>
