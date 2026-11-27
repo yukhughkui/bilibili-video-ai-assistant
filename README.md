@@ -189,6 +189,7 @@ whisper-service\runtime\
   ```
 
   把 `$WhisperHome` 改成自己的路径。`config.local.ps1` 不会被提交。
+  请直接复制示例文件（已保存为 UTF-8 with BOM）；如果手动新建，请保存为 UTF-8 with BOM，避免 PowerShell 5 读错中文路径。
 
 - 或运行 setup 时直接指定：
 
@@ -319,8 +320,9 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 
 1. 手动双击 `whisper-service\启动语音转写.cmd`，看窗口报错。
 2. 确认已运行过 `setup.ps1`，且 `WHISPER_HOME` / `config.local.ps1` 指向同一个运行目录。
-3. 确认 `ffmpeg` 在 `PATH` 中。
-4. 确认端口 `8765` 没有被其他程序占用。
+3. 如果提示「还没有准备好运行环境」，检查 `config.local.ps1` 是否为 UTF-8 with BOM，以及 `$WhisperHome` 下是否存在 `venv\python.exe`。
+4. 确认 `ffmpeg` 在 `PATH` 中。
+5. 确认端口 `8765` 没有被其他程序占用。
 
 ### CUDA 显存不足
 
