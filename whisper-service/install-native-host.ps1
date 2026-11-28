@@ -82,6 +82,6 @@ Write-Host "  启动器：$exe"
 Write-Host "  启动服务：$startScript"
 Write-Host ''
 Write-Host '接下来：'
-Write-Host '  1. 打开 edge://extensions，重新加载扩展（版本 1.2.0）。'
+Write-Host '  1. 打开 edge://extensions，重新加载扩展（版本 1.2.1）。'
 Write-Host '  2. 刷新视频页面。之后点「语音转写」时，若本地服务离线会自动拉起。'
 Write-Host '  3. 仍可手动双击上方的 启动语音转写.cmd 作为兜底。'

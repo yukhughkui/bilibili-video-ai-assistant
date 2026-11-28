@@ -1967,7 +1967,7 @@
     *, *::before, *::after { box-sizing: border-box; }
     button { font-family: inherit; }
     .fab {
-      position: fixed; right: 24px; bottom: 132px; width: 52px; height: 52px;
+      position: fixed; right: 24px; bottom: 190px; width: 52px; height: 52px;
       border: 0; border-radius: 50%; cursor: pointer;
       background: linear-gradient(135deg, #00a1d6 0%, #2f6bff 100%);
       color: #fff; font-size: 14px; font-weight: 700; letter-spacing: .5px;
