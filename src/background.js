@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
   deepseekApiKey: '',
   model: 'deepseek-flash',
   detailedMode: false,
+  paused: false,
   transcription: {
     serviceUrl: 'http://127.0.0.1:8765'
   }
@@ -42,6 +43,7 @@ function mergeSettings(raw) {
     deepseekApiKey: typeof source.deepseekApiKey === 'string' ? source.deepseekApiKey.trim() : '',
     model: typeof source.model === 'string' && source.model.trim() ? source.model.trim() : DEFAULT_SETTINGS.model,
     detailedMode: source.detailedMode === true,
+    paused: source.paused === true,
     transcription: {
       serviceUrl: typeof transcription.serviceUrl === 'string' && transcription.serviceUrl.trim()
         ? transcription.serviceUrl.trim().replace(/\/+$/, '')
@@ -76,17 +78,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
-chrome.action.onClicked.addListener(async (tab) => {
-  if (tab && tab.id) {
-    try {
-      await chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_PANEL' });
-      return;
-    } catch (e) {
-      // 当前页面没有内容脚本，打开设置页
-    }
-  }
-  chrome.runtime.openOptionsPage();
-});
+/* 工具栏图标使用 default_popup（src/popup.html），不再在 onClicked 里打开设置页。 */
 
 /* ------------------------- 总结记录（唯一长期保存的生成物） ------------------------- */
 
@@ -326,6 +318,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           hasKey: Boolean(settings.deepseekApiKey),
           model: settings.model,
           detailedMode: settings.detailedMode,
+          paused: settings.paused,
           serviceUrl: settings.transcription.serviceUrl
         };
       }

@@ -62,7 +62,15 @@
 - 本地服务离线时，点「语音转写」会自动拉起服务；启动助手只负责启动，启动后立即退出，不常驻、不联网。
 - 也可以随时手动双击 `启动语音转写.cmd` 作为兜底。
 
-### 6. 其他
+### 6. 快速设置与暂停
+
+- 点浏览器工具栏图标会展开 360px 宽的快速设置面板，不再跳转新标签页。
+- 面板内可直接修改 DeepSeek API Key、模型和详细模式，查看本地转写服务状态并停止服务。
+- 视频面板里的「设置」同样打开页面内浮层，保留「打开完整设置」作为高级入口。
+- 「暂停扩展」会隐藏视频页所有 AI 入口和面板，保留总结与配置数据；浏览器不允许扩展自我禁用，恢复时点工具栏图标即可。
+- 完整设置页继续保留，用于本地服务参数、转写耗时统计和总结记录管理。
+
+### 7. 其他
 
 - 基于字幕内容提问，长字幕会按关键词挑选相关片段，控制送入模型的内容长度。
 - 设置页可查看/删除本地保存的总结，默认最多 50 条，并按 B 站 / YouTube 分组。
@@ -102,6 +110,8 @@
 | `src/page-bridge.js` | B 站页面主世界：读取播放器真实状态 |
 | `src/youtube-bridge.js` | YouTube 页面主世界：读取播放器状态、字幕轨与登录限制 |
 | `src/content.js` | 视频页 Shadow DOM 面板、站点路由、总结/问答/展开/转写交互与渲染 |
+| `src/popup.html/js` | 工具栏 action popup：复用快速设置面板 |
+| `src/lib/quick-settings.js` | 快速设置面板：暂停/恢复、Key/模型、详细模式、服务状态与停止、完整设置入口 |
 | `src/background.js` | 消息处理、总结/问答/展开流式调度、总结持久化、native host 拉起 |
 | `src/lib/core.js` | 共享纯逻辑：字幕解析、分块、提示词与消息构造 |
 | `src/lib/bili.js` | B 站接口、Wbi 签名、字幕选择与地址规范化 |
@@ -377,13 +387,15 @@ bilibili-video-ai-assistant/
 │   ├── page-bridge.js            B 站页面主世界播放器状态桥
 │   ├── youtube-bridge.js         YouTube 页面主世界播放器/字幕轨桥
 │   ├── content.js                视频页面板、站点路由与交互
+│   ├── popup.html/js             工具栏快速设置 popup
 │   ├── background.js             后台消息与 AI 流式调度
-│   ├── options.html/js/css       设置页
+│   ├── options.html/js/css       完整设置页
 │   └── lib/
 │       ├── core.js               分块、提示词、消息构造
 │       ├── bili.js               B 站接口与 Wbi 签名
 │       ├── youtube.js            YouTube URL、字幕轨与字幕解析
 │       ├── deepseek.js           DeepSeek 调用封装
+│       ├── quick-settings.js     快速设置面板（popup 与页内浮层共用）
 │       └── transcription.js      本地 Whisper 客户端
 ├── tests/
 │   ├── deepseek.test.mjs         DeepSeek 流式解析测试
@@ -413,12 +425,15 @@ bilibili-video-ai-assistant/
 node tests/deepseek.test.mjs
 node tests/youtube.test.mjs
 node tests/youtube-bridge.test.mjs
+node tests/quick-settings.test.mjs
 ```
 
 语法检查（示例）：
 
 ```powershell
 node --check src/content.js
+node --check src/popup.js
+node --check src/lib/quick-settings.js
 node --check src/youtube-bridge.js
 node --check src/lib/core.js
 node --check src/lib/youtube.js
@@ -430,6 +445,14 @@ node --check src/options.js
 ---
 
 ## 更新记录
+
+### 1.3.0
+
+- 工具栏图标改为 action popup，点开即显示 360px 快速设置面板，不再跳转新标签页。
+- 视频面板的「设置」改为页面内浮层，复用同一套快速设置。
+- 新增暂停/恢复扩展：暂停后隐藏所有页面入口和面板，保留数据，可随时从工具栏恢复。
+- 快速设置中可直接编辑 DeepSeek Key、模型、详细模式，查看本地转写状态并停止服务。
+- 完整设置页保留为高级入口，继续管理本地服务参数、耗时统计和总结记录。
 
 ### 1.2.2
 

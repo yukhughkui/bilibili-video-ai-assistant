@@ -42,6 +42,7 @@
     summarySaved: false,
     summaryBackup: null,
     detailedMode: false,
+    paused: false,
     qa: [],
     qaStreaming: false,
     expand: null,
@@ -55,6 +56,7 @@
   const els = {};
   let host = null;
   let shadow = null;
+  let quickSettingsController = null;
   let markdownTimer = 0;
   let chatTimer = 0;
   let expandTimer = 0;
@@ -93,8 +95,30 @@
     });
   }
 
-  function openOptions() {
-    sendMessage({ type: 'OPEN_OPTIONS' });
+  function openQuickSettings() {
+    if (state.paused) return;
+    buildPanel();
+    const layer = shadow && shadow.getElementById('qs-layer');
+    if (!layer) return;
+    if (!globalThis.VSA_QUICK_SETTINGS) {
+      showNotice('error', '设置组件未加载，请刷新页面后重试。');
+      return;
+    }
+    layer.hidden = false;
+    if (!quickSettingsController) {
+      quickSettingsController = globalThis.VSA_QUICK_SETTINGS.mount(layer, {
+        mode: 'overlay',
+        onClose: closeQuickSettings
+      });
+    } else {
+      quickSettingsController.refresh();
+    }
+  }
+
+  function closeQuickSettings() {
+    if (quickSettingsController) quickSettingsController.setVisible(false);
+    const layer = shadow && shadow.getElementById('qs-layer');
+    if (layer) layer.hidden = true;
   }
 
   function renderInline(text) {
@@ -359,6 +383,10 @@
 
   function buildPanel() {
     if (host && host.isConnected) return;
+    if (quickSettingsController) {
+      quickSettingsController.destroy();
+      quickSettingsController = null;
+    }
     if (host) host.remove();
 
     host = document.createElement('div');
@@ -419,6 +447,7 @@
           <button type="submit" class="btn primary send" id="btn-send">发送</button>
         </form>
         <div class="foot">只依据字幕回答，可能有识别误差 · 音频转写中间文件自动清理</div>
+        <div class="qs-layer" id="qs-layer" hidden></div>
         <div class="expand-layer" id="expand-layer" hidden>
           <div class="expand-box">
             <div class="expand-head">
@@ -437,6 +466,7 @@
     `;
 
     document.body.appendChild(host);
+    host.hidden = state.paused;
 
     els.fab = shadow.getElementById('fab');
     els.panel = shadow.getElementById('panel');
@@ -475,7 +505,7 @@
     });
 
     shadow.getElementById('btn-close').addEventListener('click', closePanel);
-    shadow.getElementById('btn-settings').addEventListener('click', openOptions);
+    shadow.getElementById('btn-settings').addEventListener('click', openQuickSettings);
     els.transcribe.addEventListener('click', () => {
       if (state.transcribing) return;
       if (state.summaryState === 'streaming' || state.qaStreaming) {
@@ -532,10 +562,16 @@
     state.panelOpen = false;
     if (els.panel) els.panel.hidden = true;
     if (els.fab) els.fab.hidden = false;
+    closeQuickSettings();
   }
 
   function applyRouteVisibility(isVideoPage) {
     if (!host) return;
+    if (state.paused) {
+      if (els.panel) els.panel.hidden = true;
+      if (els.fab) els.fab.hidden = true;
+      return;
+    }
     if (!isVideoPage) {
       if (els.panel) els.panel.hidden = true;
       if (els.fab) els.fab.hidden = true;
@@ -914,7 +950,7 @@
   }
 
   async function loadContext() {
-    if (!state.bvid || state.loading) return;
+    if (state.paused || !state.bvid || state.loading) return;
     if (state.site === 'youtube') return loadYouTubeContext();
     return loadBilibiliContext();
   }
@@ -1293,7 +1329,7 @@
   }
 
   async function startTranscription() {
-    if (state.transcribing || !state.bvid || state.loginRequired) return;
+    if (state.paused || state.transcribing || !state.bvid || state.loginRequired) return;
     const routeKey = state.routeKey;
     state.transcribing = true;
     showNotice('info', '正在连接本地 Whisper 服务…');
@@ -1403,7 +1439,7 @@
       const message = (err && err.message) || '语音转写失败';
       showNotice('error', message, {
         label: '打开设置',
-        onClick: openOptions
+        onClick: openQuickSettings
       });
     } finally {
       if (routeKey === state.routeKey) {
@@ -1418,7 +1454,7 @@
   /* ------------------------------- 总结 ------------------------------- */
 
   function generateSummary() {
-    if (!state.text || state.summaryState === 'streaming' || state.transcribing) return;
+    if (state.paused || !state.text || state.summaryState === 'streaming' || state.transcribing) return;
 
     state.summaryBackup = state.summary
       ? {
@@ -1560,7 +1596,7 @@
     if (message && message.code === 'NO_KEY') {
       showNotice('error', message.message || '还没有配置 DeepSeek API Key。', {
         label: '打开设置',
-        onClick: openOptions
+        onClick: openQuickSettings
       });
     } else {
       showNotice('error', (message && message.message) || '生成总结失败，请重试。');
@@ -1613,7 +1649,7 @@
   }
 
   function sendQuestion(question) {
-    if (!question || state.qaStreaming || state.transcribing) return;
+    if (state.paused || !question || state.qaStreaming || state.transcribing) return;
     if (state.summaryState === 'streaming') {
       showNotice('info', '总结还在生成，稍等一下再提问。');
       return;
@@ -1738,7 +1774,7 @@
   }
 
   function openExpand(options) {
-    if (state.summaryState === 'streaming' || state.transcribing) return;
+    if (state.paused || state.summaryState === 'streaming' || state.transcribing) return;
     if (!state.text && !state.summary) {
       showNotice('info', '先读取字幕或生成总结，再展开。');
       return;
@@ -1805,6 +1841,7 @@
   }
 
   function sendExpandQuestion(question) {
+    if (state.paused) return;
     const session = state.expand;
     if (!session || !session.open || session.streaming) return;
     if (!question) return;
@@ -1886,14 +1923,30 @@
     });
   }
 
-  async function loadDetailedSetting() {
+  function applyPaused(paused) {
+    state.paused = paused === true;
+    if (!host) return;
+    if (state.paused) {
+      closeQuickSettings();
+      closeExpand();
+      state.panelOpen = false;
+      if (els.panel) els.panel.hidden = true;
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
+    applyRouteVisibility(Boolean(parseRoute()));
+  }
+
+  async function loadContentSettings() {
     try {
       const stored = await chrome.storage.local.get('settings');
       const settings = stored && stored.settings ? stored.settings : {};
       state.detailedMode = settings.detailedMode === true;
       if (els.detailedToggle) els.detailedToggle.checked = state.detailedMode;
+      applyPaused(settings.paused === true);
     } catch (e) {
-      // 读取失败时保持默认（普通模式）
+      // 读取失败时保持默认（普通模式、未暂停）
     }
   }
 
@@ -1921,28 +1974,15 @@
     if (state.panelOpen) loadContext();
   }
 
-  chrome.runtime.onMessage.addListener((message) => {
-    if (!message || message.type !== 'TOGGLE_PANEL') return;
-    if (!parseRoute()) return;
-    buildPanel();
-    if (state.panelOpen) {
-      closePanel();
-    } else {
-      state.panelOpen = true;
-      els.panel.hidden = false;
-      els.fab.hidden = true;
-      if (!state.text && !state.loading && !state.loadError) loadContext();
-    }
-  });
-
   installPlayerBridge();
-  loadDetailedSetting();
+  loadContentSettings();
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.settings) return;
     const next = changes.settings.newValue || {};
     state.detailedMode = next.detailedMode === true;
     if (els.detailedToggle) els.detailedToggle.checked = state.detailedMode;
+    applyPaused(next.paused === true);
   });
 
   const POLL_MS = 800;
@@ -1988,7 +2028,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       font-size: 13px; line-height: 1.65;
     }
-    .panel[hidden], .fab[hidden], .notice[hidden], .chips[hidden] { display: none !important; }
+    .panel[hidden], .fab[hidden], .notice[hidden], .chips[hidden], .qs-layer[hidden] { display: none !important; }
     .head {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 12px 14px; border-bottom: 1px solid rgba(255, 255, 255, .07);
