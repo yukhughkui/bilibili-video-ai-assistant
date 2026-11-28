@@ -121,8 +121,9 @@
 
   function updateProviderUI() {
     const isCustom = els.provider.value === 'custom';
-    els.deepseekFields.hidden = !isCustom;
-    els.customFields.hidden = isCustom;
+    // 只显示当前提供方需要的字段，切换时保留另一组已填的值
+    els.deepseekFields.hidden = isCustom;
+    els.customFields.hidden = !isCustom;
   }
 
   function validateCustom(settings) {

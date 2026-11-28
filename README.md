@@ -458,6 +458,11 @@ node --check src/options.js
 
 ## 更新记录
 
+### 1.5.1
+
+- 修复设置页的提供方字段显示：选「DeepSeek 官方」时只显示官方 API Key 与模型，选「自定义」时只显示 Base URL、自定义 Key 与自定义模型。
+- 切换提供方只切换显示，不会清空或覆盖另一组已填的配置；快速设置与工具栏弹窗同步修正。
+
 ### 1.5.0
 
 - 新增「自定义 / OpenAI 兼容」提供方：可填写 Base URL（默认 `https://api.apiget.store/v1`）、API Key 与模型名，请求发往 `<Base URL>/chat/completions`。

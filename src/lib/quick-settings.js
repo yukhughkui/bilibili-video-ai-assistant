@@ -361,6 +361,7 @@
 
     function updateProviderUI() {
       const isCustom = providerSelect.value === 'custom';
+      // 只显示当前提供方需要的字段，切换时保留另一组已填的值
       deepseekFields.hidden = isCustom;
       customFields.hidden = !isCustom;
     }

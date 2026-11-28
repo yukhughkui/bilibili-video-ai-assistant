@@ -75,6 +75,10 @@ assert.match(optionsHtml, /id="custom-model"/);
 assert.match(optionsJs, /ensureOriginPermission/);
 assert.match(optionsJs, /chrome\.permissions\.request/);
 assert.match(optionsJs, /type: 'TEST_DEEPSEEK'[\s\S]*?provider/);
+assert.match(optionsJs, /els\.deepseekFields\.hidden = isCustom;/);
+assert.match(optionsJs, /els\.customFields\.hidden = !isCustom;/);
+assert.doesNotMatch(optionsJs, /els\.deepseekFields\.hidden = !isCustom/);
+assert.doesNotMatch(optionsJs, /els\.customFields\.hidden = isCustom/);
 pass('设置页可以选择提供方、填写自定义字段并申请域名权限');
 
 assert.match(quick, /id="qs-provider"/);
@@ -84,9 +88,20 @@ assert.match(quick, /id="qs-custom-model"/);
 assert.match(quick, /id="qs-test"/);
 assert.match(quick, /ensureOriginPermission/);
 assert.match(quick, /REQUEST_ORIGIN_PERMISSION/);
+assert.match(quick, /deepseekFields\.hidden = isCustom;/);
+assert.match(quick, /customFields\.hidden = !isCustom;/);
+assert.doesNotMatch(quick, /deepseekFields\.hidden = !isCustom/);
 pass('快速设置 / 弹窗同样支持提供方切换、自定义字段与测试连接');
 
-assert.equal(manifest.version, '1.5.0');
-pass('版本已升级到 1.5.0');
+const optionsUpdate = optionsJs.match(/function updateProviderUI\(\) \{([\s\S]*?)\n  \}/);
+const quickUpdate = quick.match(/function updateProviderUI\(\) \{([\s\S]*?)\n    \}/);
+assert.ok(optionsUpdate && optionsUpdate[1]);
+assert.ok(quickUpdate && quickUpdate[1]);
+assert.doesNotMatch(optionsUpdate[1], /\.value\s*=(?!=)/, '切换提供方时不能清空或覆盖已填值');
+assert.doesNotMatch(quickUpdate[1], /\.value\s*=(?!=)/, '切换提供方时不能清空或覆盖已填值');
+pass('切换提供方只切换显示，不覆盖两组已填配置');
+
+assert.equal(manifest.version, '1.5.1');
+pass('版本已升级到 1.5.1');
 
 console.log(`\n${passed} passed`);
