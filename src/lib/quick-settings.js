@@ -459,14 +459,24 @@
     function onKeyDown(event) {
       if (!visible || event.key !== 'Escape') return;
       event.preventDefault();
+      event.stopPropagation();
       close();
     }
-    document.addEventListener('keydown', onKeyDown);
+    if (mode === 'popup') {
+      document.addEventListener('keydown', onKeyDown);
+    } else {
+      // 页内浮层挂在 Shadow DOM 里，宿主页面会截断冒泡，所以监听挂在浮层自身
+      wrap.addEventListener('keydown', onKeyDown);
+    }
 
     function destroy() {
       if (disposed) return;
       disposed = true;
-      document.removeEventListener('keydown', onKeyDown);
+      if (mode === 'popup') {
+        document.removeEventListener('keydown', onKeyDown);
+      } else {
+        wrap.removeEventListener('keydown', onKeyDown);
+      }
       wrap.remove();
     }
 

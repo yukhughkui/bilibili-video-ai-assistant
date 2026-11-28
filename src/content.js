@@ -95,6 +95,16 @@
     });
   }
 
+  /**
+   * 面板内的按键只在 Shadow DOM 内处理。
+   * Shadow DOM 会把事件目标重定向成宿主元素，B 站 / YouTube 会把面板里的空格
+   * 误判成页面快捷键（播放/暂停），所以到影子根就截断，不再传给页面。
+   * 只阻止冒泡、不 preventDefault，输入法选字、光标移动与输入默认行为不受影响。
+   */
+  function isolatePanelKeys(event) {
+    event.stopPropagation();
+  }
+
   function openQuickSettings() {
     if (state.paused) return;
     buildPanel();
@@ -464,6 +474,10 @@
         </div>
       </section>
     `;
+
+    shadow.addEventListener('keydown', isolatePanelKeys);
+    shadow.addEventListener('keyup', isolatePanelKeys);
+    shadow.addEventListener('keypress', isolatePanelKeys);
 
     document.body.appendChild(host);
     host.hidden = state.paused;
