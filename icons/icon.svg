@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="vsa-gradient" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#12BEFF"/>
+      <stop offset="1" stop-color="#5654FF"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#vsa-gradient)"/>
+  <rect x="23.5" y="25.5" width="81" height="59" rx="13" fill="#FFFFFF"/>
+  <polygon points="37,80 37,102 61,83" fill="#FFFFFF"/>
+  <polygon points="54,41 54,69 82,55" fill="url(#vsa-gradient)"/>
+</svg>

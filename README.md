@@ -1,8 +1,8 @@
-# B站视频 AI 助手
+# 视频 AI 助手（B站 / YouTube）
 
 把适合文字表达的视频，还原成可读的文本。
 
-一个运行在 Edge / Chromium 上的 Manifest V3 扩展：读取 B 站视频字幕，用 DeepSeek 生成内容总结，支持详细分段笔记、按时间点展开追问；没有字幕的视频可以调用本机 Whisper 转写，音频不离开本地。
+一个运行在 Edge / Chromium 上的 Manifest V3 扩展：读取 B 站与 YouTube 视频字幕，用 DeepSeek 生成内容总结，支持详细分段笔记、按时间点展开追问；没有字幕的视频可以调用本机 Whisper 转写，音频不离开本地。
 
 ---
 
@@ -27,7 +27,8 @@
 
 ### 1. 字幕总结
 
-- 自动读取当前 B 站视频的字幕（支持分 P）。
+- 自动读取当前 B 站视频的字幕（支持分 P），也支持 YouTube `watch` 页面。
+- 两个站点共用同一套面板、总结、问答与展开流程。
 - 用 DeepSeek 生成结构化总结：一句话概括、核心要点、值得注意的结论、适合谁看。
 - 普通模式保持精炼的 3～6 条核心要点。
 
@@ -49,9 +50,10 @@
 
 ### 4. 无字幕视频：本地 Whisper 转写
 
-- B 站没有字幕、字幕对不上或需要登录时，可以改用本地语音转写。
+- B 站没有字幕或字幕对不上时，可以改用本地语音转写；YouTube 公开视频没有字幕时，本地服务用 `yt-dlp` 获取音频后转写。
 - 视频音频由本地服务下载、解码、识别，音频与中间文件在任务结束后立即删除。
 - 扩展只接收最终文本；转写文本只存在于当前页面内存，不写入磁盘。
+- 不读取浏览器 Cookie。YouTube 需要登录、年龄验证或会员权限的视频会明确提示暂不支持。
 - 支持速度模式（批处理推理 + beam=1）、批大小、模型保活、无任务自动退出，并记录每次转写的分段耗时。
 
 ### 5. 按需启动本地服务
@@ -71,17 +73,18 @@
 ## 架构
 
 ```text
-┌───────────────────────────── B 站视频页 ─────────────────────────────┐
-│  page-bridge.js（MAIN world）  →  读取播放器状态（bvid/cid/时长）      │
-│  content.js（Shadow DOM 面板） →  字幕 / 总结 / 问答 / 展开 / 转写     │
-│         │                                                             │
-│         ├── chrome.runtime.connect('vsa-ai') ──► background.js        │
-│         │        ├── 总结（普通 / 详细 / 长视频分段）                  │
-│         │        ├── 问答（相关字幕片段 + 历史）                       │
-│         │        └── 展开（时间窗口 + 总结 + 历史）                    │
-│         │                                                             │
-│         └── chrome.runtime.sendMessage ──► 设置、字幕下载、Whisper      │
-└──────────────────────────────────────────────────────────────────────┘
+┌────────────────────── B 站 / YouTube 视频页 ──────────────────────┐
+│  page-bridge.js（B 站，MAIN world）→ 播放器状态（bvid/cid/时长）    │
+│  youtube-bridge.js（YouTube，MAIN world）→ 播放器与字幕轨信息       │
+│  content.js（Shadow DOM 面板）→ 字幕 / 总结 / 问答 / 展开 / 转写    │
+│         │                                                           │
+│         ├── chrome.runtime.connect('vsa-ai') ──► background.js      │
+│         │        ├── 总结（普通 / 详细 / 长视频分段）                │
+│         │        ├── 问答（相关字幕片段 + 历史）                     │
+│         │        └── 展开（时间窗口 + 总结 + 历史）                  │
+│         │                                                           │
+│         └── chrome.runtime.sendMessage ──► 设置、字幕下载、Whisper    │
+└────────────────────────────────────────────────────────────────────┘
                               │
                               ├── DeepSeek Chat Completions（流式 SSE）
                               │
@@ -96,19 +99,23 @@
 | 路径 | 作用 |
 | --- | --- |
 | `manifest.json` | MV3 清单：权限、内容脚本、后台 Service Worker、设置页 |
-| `src/page-bridge.js` | 运行在页面主世界，读取播放器真实状态 |
-| `src/content.js` | 视频页 Shadow DOM 面板、总结/问答/展开/转写交互与渲染 |
+| `src/page-bridge.js` | B 站页面主世界：读取播放器真实状态 |
+| `src/youtube-bridge.js` | YouTube 页面主世界：读取播放器状态、字幕轨与登录限制 |
+| `src/content.js` | 视频页 Shadow DOM 面板、站点路由、总结/问答/展开/转写交互与渲染 |
 | `src/background.js` | 消息处理、总结/问答/展开流式调度、总结持久化、native host 拉起 |
 | `src/lib/core.js` | 共享纯逻辑：字幕解析、分块、提示词与消息构造 |
 | `src/lib/bili.js` | B 站接口、Wbi 签名、字幕选择与地址规范化 |
+| `src/lib/youtube.js` | YouTube URL、字幕轨选择、json3/VTT/XML 字幕解析 |
 | `src/lib/deepseek.js` | DeepSeek 流式/非流式调用与错误处理 |
 | `src/lib/transcription.js` | 本地 Whisper 服务客户端 |
 | `src/options.html/js/css` | 设置页：DeepSeek Key、模型、详细模式、Whisper 配置、总结管理 |
-| `whisper-service/server.py` | 本地转写服务：只监听 127.0.0.1，任务结束清理中间文件 |
+| `icons/` | 扩展与工具栏图标（16/32/48/128 PNG + SVG 源文件） |
+| `whisper-service/server.py` | 本地转写服务：只监听 127.0.0.1，任务结束清理中间文件；YouTube 用 yt-dlp 取音频 |
 | `whisper-service/setup.ps1` | 一次性准备 Python 环境、依赖与模型 |
 | `whisper-service/start.ps1` | 启动本地服务 |
 | `whisper-service/native-host/` | C# 启动助手源码与编译产物 |
 | `tests/deepseek.test.mjs` | DeepSeek 流式解析回归测试 |
+| `tests/youtube.test.mjs` | YouTube URL、字幕轨与字幕格式解析测试 |
 
 ---
 
@@ -124,6 +131,7 @@
 
 - Miniconda / Anaconda（`setup.ps1` 用 conda 创建 Python 3.11 环境）
 - FFmpeg 已加入 `PATH`（用于音频下载/解码）
+- `yt-dlp`（YouTube 无字幕转写用；`requirements.txt` 已包含，`setup.ps1` 会安装）
 - 推荐 NVIDIA GPU + CUDA 12；CPU 也能运行，但速度明显更慢
 - 首次需下载约 1.5 GB 的 `faster-whisper-large-v3-turbo` 模型
 
@@ -147,7 +155,7 @@ cd bilibili-video-ai-assistant
 1. 打开 `edge://extensions/`（Chrome 为 `chrome://extensions/`）。
 2. 打开「开发人员模式」。
 3. 点击「加载解压缩的扩展」，选择仓库根目录（包含 `manifest.json` 的目录）。
-4. 记下扩展 ID。扩展更新后需要重新加载，并刷新已打开的 B 站页面。
+4. 记下扩展 ID。扩展更新后需要重新加载，并刷新已打开的 B 站 / YouTube 页面。
 
 ### 3. 配置 DeepSeek
 
@@ -206,9 +214,11 @@ powershell -ExecutionPolicy Bypass -File whisper-service\setup.ps1
 脚本会：
 
 1. 用 conda 创建 Python 3.11 环境；
-2. 安装 `faster-whisper` 与 CUDA 运行库；
+2. 安装 `faster-whisper`、CUDA 运行库与 `yt-dlp`；
 3. 优先从 ModelScope 下载模型，失败则走 HuggingFace 镜像；
 4. 写入 `config.json`。
+
+已有环境升级到 YouTube 支持时，重新运行一次 `setup.ps1`，或在运行环境的 venv 中执行 `pip install yt-dlp`。
 
 #### 4.3 手动启动服务
 
@@ -239,7 +249,7 @@ whisper-service\install-native-host.cmd
 安装后：
 
 1. 回到扩展页重新加载扩展；
-2. 刷新 B 站页面；
+2. 刷新视频页面；
 3. 点「语音转写」时，如果本地服务离线，扩展会自动拉起。
 
 当前安装脚本注册的是 Edge。使用 Chrome 时，可以手动启动服务，或把注册表项从：
@@ -260,11 +270,12 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 
 ## 使用方法
 
-1. 打开任意 `https://www.bilibili.com/video/...` 页面。
+1. 打开 B 站视频页（`https://www.bilibili.com/video/...`）或 YouTube `watch` 页面（`https://www.youtube.com/watch?v=...`）。
 2. 点击右下角「AI」按钮打开面板。
 3. 等待字幕读取完成：
    - 有字幕：直接生成总结或提问；
-   - 没有字幕：点「没有字幕？改用语音转写」。
+   - 没有字幕：点「没有字幕？改用语音转写」（YouTube 需要本地安装 `yt-dlp`）；
+   - YouTube 需要登录、年龄验证或会员权限时：扩展会明确提示暂不支持，不会读取 Cookie。
 4. 点击「生成总结」：
    - 普通模式：3～6 条核心要点；
    - 详细模式：更多要点，长视频按时间段分组折叠。
@@ -281,6 +292,7 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 - **DeepSeek**：生成总结、详细笔记、问答、展开时，相关字幕文本、总结和问题会发送到 DeepSeek 官方接口。请自行确认内容是否适合发送给第三方模型。
 - **API Key**：只保存在本机浏览器的扩展存储 `chrome.storage.local` 中，不写入代码，也不会上传到本项目。
 - **本地 Whisper**：音频下载、解码、识别全部在本机完成。音频与中间文件在任务结束后立即删除，服务端不保留转写结果。
+- **YouTube Cookie**：扩展不申请 `cookies` 权限，也不读取浏览器 Cookie。YouTube 字幕请求使用 `credentials: 'omit'`；无字幕时由本地 `yt-dlp` 直接访问公开视频，不传入浏览器 Cookie。
 - **扩展内存**：字幕/转写文本只在当前页面内存中使用，不写入磁盘。
 - **本地存储**：只有总结文本会保存到扩展存储（默认最多 50 条），可在设置页查看和删除。
 - **无遥测**：项目不包含任何统计、上报或广告代码。
@@ -290,7 +302,8 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 ## 已知限制
 
 - **B 站登录**：部分视频的字幕接口需要登录 B 站账号；未登录时可能读取失败。
-- **页面范围**：只处理 `https://www.bilibili.com/video/*` 页面，不覆盖番剧、直播、动态等其他页面。
+- **页面范围**：处理 B 站 `https://www.bilibili.com/video/*` 与 YouTube `https://www.youtube.com/watch*` 页面；YouTube Shorts 未专门验证，不覆盖番剧、B 站直播、YouTube 直播等页面。
+- **YouTube 字幕**：只读取公开视频已有的字幕轨；没有字幕时需要本地 `yt-dlp`，且受 YouTube 反爬策略影响。需要登录、年龄验证或会员权限的视频明确不支持。
 - **字幕质量**：字幕可能来自自动识别，存在错字、重复、标点缺失；模型总结也可能有误差。
 - **长视频截断**：字幕文本超过约 12 万字会截断；长视频总结最多取 8 个分段。
 - **内容审核**：涉及敏感内容的视频，DeepSeek 可能拒绝生成或返回不完整结果。
@@ -304,9 +317,17 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 
 ### 读不到字幕 / 提示需要登录
 
-- 登录 B 站账号后刷新页面。
+- B 站：登录 B 站账号后刷新页面。
+- YouTube：确认视频是公开视频且字幕轨可用；需要登录、年龄验证或会员权限的视频暂不支持。
 - 确认视频本身有字幕；没有字幕就使用本地 Whisper 转写。
 - 字幕与视频对不上时，扩展会提示并按无字幕处理。
+
+### YouTube 语音转写失败
+
+- 确认本地运行环境已安装 `yt-dlp`：重新运行 `setup.ps1`，或在 venv 中执行 `pip install yt-dlp`。
+- 确认 `ffmpeg` 在 `PATH` 中；`yt-dlp` 下载后需要它转码。
+- YouTube 可能要求登录、年龄验证或会员权限；本扩展不读取 Cookie，这类视频会明确失败。
+- 如果提示 `yt-dlp 获取音频失败`，把服务窗口里的 stderr 最后一行发出来排查；YouTube 反爬策略会随时间变化，升级 `yt-dlp` 通常能解决。
 
 ### DeepSeek 报错
 
@@ -339,7 +360,7 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 ### 扩展更新后没反应
 
 - 在扩展页点「重新加载」。
-- 刷新已打开的 B 站页面（旧页面的内容脚本不会自动更新）。
+- 刷新已打开的视频页面（旧页面的内容脚本不会自动更新）。YouTube 是 SPA，扩展会监听站内导航；如果面板没有切换，刷新一次即可。
 
 ---
 
@@ -351,18 +372,23 @@ bilibili-video-ai-assistant/
 ├── LICENSE
 ├── README.md
 ├── .gitignore
+├── icons/                        工具栏与扩展图标（16/32/48/128 + SVG）
 ├── src/
-│   ├── page-bridge.js            页面主世界播放器状态桥
-│   ├── content.js                视频页面板与交互
+│   ├── page-bridge.js            B 站页面主世界播放器状态桥
+│   ├── youtube-bridge.js         YouTube 页面主世界播放器/字幕轨桥
+│   ├── content.js                视频页面板、站点路由与交互
 │   ├── background.js             后台消息与 AI 流式调度
 │   ├── options.html/js/css       设置页
 │   └── lib/
 │       ├── core.js               分块、提示词、消息构造
 │       ├── bili.js               B 站接口与 Wbi 签名
+│       ├── youtube.js            YouTube URL、字幕轨与字幕解析
 │       ├── deepseek.js           DeepSeek 调用封装
 │       └── transcription.js      本地 Whisper 客户端
 ├── tests/
-│   └── deepseek.test.mjs         DeepSeek 流式解析测试
+│   ├── deepseek.test.mjs         DeepSeek 流式解析测试
+│   ├── youtube.test.mjs          YouTube 适配测试
+│   └── youtube-bridge.test.mjs   YouTube 页面桥接测试
 └── whisper-service/
     ├── server.py                 本地转写服务
     ├── setup.ps1                 环境与模型准备
@@ -385,17 +411,33 @@ bilibili-video-ai-assistant/
 
 ```powershell
 node tests/deepseek.test.mjs
+node tests/youtube.test.mjs
+node tests/youtube-bridge.test.mjs
 ```
 
 语法检查（示例）：
 
 ```powershell
 node --check src/content.js
+node --check src/youtube-bridge.js
 node --check src/lib/core.js
+node --check src/lib/youtube.js
 node --check src/options.js
 ```
 
 `src/background.js` 是 ES Module，检查时可复制为 `.mjs` 后执行 `node --check`。
+
+---
+
+## 更新记录
+
+### 1.1.0
+
+- 新增 YouTube `watch` 页面支持，与 B 站共用面板、总结、详细模式、展开与问答流程。
+- YouTube 支持 SPA 站内切换、字幕轨解析（json3 / WebVTT / XML），无字幕时由本地 `yt-dlp` 获取音频转写。
+- 重设计扩展与工具栏图标：青蓝渐变、白色对话气泡与播放三角，替换原来的纯黑底字母图标。
+- 本地服务新增 `page_url` 转写入口；B 站原有 `audio_url` 链路与 native host 行为保持不变。
+- 明确不读取浏览器 Cookie；YouTube 登录、年龄验证、会员视频提示暂不支持。
 
 ---
 

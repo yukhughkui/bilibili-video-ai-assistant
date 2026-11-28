@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-本地 Whisper 转写服务（供 B 站视频 AI 助手扩展调用）。
+本地 Whisper 转写服务（供视频 AI 助手扩展调用，支持 B 站与 YouTube）。
 
 设计原则：
 - 只监听 127.0.0.1，模型与运行时放在 WHISPER_HOME（默认 whisper-service/runtime）；
@@ -11,7 +11,7 @@
 
 接口：
   GET  /health          服务与模型信息
-  POST /jobs            { audio_url, referer, title } -> { job_id }
+  POST /jobs            { audio_url | page_url, referer, title } -> { job_id }
   GET  /jobs/<job_id>   任务状态与最终文本
 """
 
@@ -21,6 +21,7 @@ import ipaddress
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -30,9 +31,9 @@ import time
 import traceback
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 HOME = os.environ.get("WHISPER_HOME") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "runtime"
@@ -57,6 +58,7 @@ DEFAULT_CONFIG = {
 }
 
 FFMPEG = os.environ.get("WHISPER_FFMPEG") or "ffmpeg"
+YTDLP = os.environ.get("WHISPER_YTDLP") or "yt-dlp"
 ALLOW_PRIVATE_AUDIO = os.environ.get("WHISPER_ALLOW_PRIVATE") == "1"
 JOB_RETENTION_SECONDS = 30 * 60
 
@@ -361,6 +363,84 @@ def validate_audio_url(url):
         raise ValueError("出于安全考虑，不允许访问本机或内网地址")
 
 
+def validate_page_url(url):
+    """只接受 YouTube watch 页面，避免把本地服务变成任意网页下载器。"""
+    parsed = urlparse(str(url or ""))
+    if parsed.scheme != "https":
+        raise ValueError("视频页面地址必须是 https")
+    host = (parsed.hostname or "").lower()
+    if host not in ("www.youtube.com", "youtube.com", "m.youtube.com"):
+        raise ValueError("只支持 YouTube 视频页面")
+    if parsed.path != "/watch":
+        raise ValueError("只支持 YouTube watch 页面")
+    video_id = (parse_qs(parsed.query).get("v") or [""])[0]
+    if not re.match(r"^[0-9A-Za-z_-]{6,}$", video_id):
+        raise ValueError("YouTube 视频 ID 无效")
+    return "https://www.youtube.com/watch?v=" + video_id
+
+
+def ytdlp_command():
+    configured = os.environ.get("WHISPER_YTDLP")
+    if configured:
+        return [configured]
+    found = shutil.which(YTDLP) or shutil.which("yt-dlp.exe")
+    if found:
+        return [found]
+    try:
+        import yt_dlp  # noqa: F401
+        return [sys.executable, "-m", "yt_dlp"]
+    except Exception:
+        raise RuntimeError(
+            "未安装 yt-dlp。请运行 whisper-service\\setup.ps1，"
+            "或在本地运行环境中执行 pip install yt-dlp。"
+        )
+
+
+def extract_audio_from_page(page_url, workdir, dest_path):
+    """用 yt-dlp 获取 YouTube 音频；明确不使用浏览器 Cookie。"""
+    log("正在用 yt-dlp 获取 YouTube 音频…")
+    template = os.path.join(workdir, "source.%(ext)s")
+    command = ytdlp_command() + [
+        "--no-playlist",
+        "--no-warnings",
+        "--no-progress",
+        "-f", "bestaudio/best",
+        "-o", template,
+        page_url,
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=900)
+    except FileNotFoundError:
+        raise RuntimeError("找不到 yt-dlp，请检查 WHISPER_YTDLP 或重新运行 setup.ps1。")
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("yt-dlp 下载超时，请检查网络后重试。")
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip().splitlines()
+        tail = detail[-1][:200] if detail else "未知错误"
+        lowered = (result.stderr or "").lower()
+        if ("sign in" in lowered or "login" in lowered or "age" in lowered
+                or "private" in lowered or "members-only" in lowered):
+            raise RuntimeError(
+                "该 YouTube 视频需要登录、年龄验证或会员权限；"
+                "本扩展不读取浏览器 Cookie，无法转写。"
+            )
+        raise RuntimeError("yt-dlp 获取音频失败（%s）" % tail)
+
+    files = []
+    for name in os.listdir(workdir):
+        if not name.startswith("source."):
+            continue
+        if name.endswith(".part") or name.endswith(".ytdl"):
+            continue
+        path = os.path.join(workdir, name)
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
+            files.append(path)
+    if not files:
+        raise RuntimeError("yt-dlp 没有下载到音频文件。")
+    source = max(files, key=os.path.getsize)
+    extract_audio(source, "https://www.youtube.com/", dest_path)
+
+
 def extract_audio(audio_url, referer, dest_path):
     """用 ffmpeg 直接把音频流解码为 16k 单声道 wav，避免额外下载文件。"""
     command = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
@@ -520,7 +600,10 @@ def run_job(job):
 
             phase = time.time()
             log("任务 %s：获取音频并转码…" % job["id"][:8])
-            extract_audio(job["audio_url"], job["referer"], wav_path)
+            if job.get("page_url"):
+                extract_audio_from_page(job["page_url"], workdir, wav_path)
+            else:
+                extract_audio(job["audio_url"], job["referer"], wav_path)
             timings["download_decode"] = round(time.time() - phase, 2)
 
             job["stage"] = "loading"
@@ -582,6 +665,7 @@ def run_job(job):
     finally:
         job["finished"] = time.time()
         job.pop("audio_url", None)
+        job.pop("page_url", None)
         job.pop("referer", None)
         record_stats(job)
         job_finished()
@@ -848,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/":
             self.send_json(200, {
-                "service": "B站视频 AI 助手 · 本地 Whisper",
+                "service": "视频 AI 助手 · 本地 Whisper（B站 / YouTube）",
                 "version": VERSION,
                 "endpoints": ["/health", "/config", "/stats", "POST /jobs", "GET /jobs/<id>"]
             })
@@ -889,7 +973,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(503, {"error": "服务正在退出，请重新发起转写"})
                 return
             audio_url = str(payload.get("audio_url") or "").strip()
-            validate_audio_url(audio_url)
+            page_url = str(payload.get("page_url") or "").strip()
+            if page_url:
+                page_url = validate_page_url(page_url)
+                audio_url = ""
+            elif audio_url:
+                validate_audio_url(audio_url)
+            else:
+                raise ValueError("缺少音频地址或视频页面地址")
             job = {
                 "id": uuid.uuid4().hex,
                 "status": "queued",
@@ -905,6 +996,7 @@ class Handler(BaseHTTPRequestHandler):
                 "language": None,
                 "title": str(payload.get("title") or "")[:200],
                 "audio_url": audio_url,
+                "page_url": page_url,
                 "referer": str(payload.get("referer") or "")[:500],
             }
             with JOBS_LOCK:

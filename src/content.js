@@ -1,5 +1,5 @@
 /**
- * B 站视频页内容脚本：字幕检测 + AI 助手面板。
+ * 视频页内容脚本（B 站 / YouTube）：字幕检测 + AI 助手面板。
  * 生成物原则：字幕/转写文本只在页面内存里使用，总结才写入扩展存储，且可在设置页查看与清理。
  */
 (function () {
@@ -9,8 +9,9 @@
   window.__VSA_CONTENT_LOADED__ = true;
 
   const CORE = globalThis.VSA_CORE;
-  const BILI = globalThis.VSABili;
-  if (!CORE || !BILI) return;
+  const BILI = globalThis.VSABili || null;
+  const YT = globalThis.VSAYouTube || null;
+  if (!CORE || (!BILI && !YT)) return;
 
   const MAX_SUBTITLE_CHARS = 120000;
   const SUGGESTIONS = [
@@ -21,10 +22,12 @@
 
   const state = {
     routeKey: '',
+    site: '',
     bvid: '',
     p: 1,
     aid: 0,
     cid: 0,
+    loginRequired: false,
     title: '',
     langLabel: '',
     subtitleSource: '',
@@ -168,7 +171,25 @@
   }
 
   function parseRoute() {
-    return BILI.parseBvid(location.href);
+    const bili = BILI && BILI.parseBvid ? BILI.parseBvid(location.href) : null;
+    if (bili) {
+      return {
+        site: 'bilibili',
+        bvid: bili.bvid,
+        p: bili.p,
+        key: 'bilibili:' + bili.bvid + '#' + bili.p
+      };
+    }
+    const youtube = YT && YT.parseVideoId ? YT.parseVideoId(location.href) : null;
+    if (youtube) {
+      return {
+        site: 'youtube',
+        bvid: youtube.videoId,
+        p: 1,
+        key: 'youtube:' + youtube.videoId
+      };
+    }
+    return null;
   }
 
   /* --------------------------- 详细模式 / 展开 --------------------------- */
@@ -541,8 +562,10 @@
       const source = state.subtitleSource === 'audio'
         ? '本地 Whisper 转写'
         : '字幕' + (state.langLabel ? '：' + state.langLabel : '');
-      return source + ' · ' + state.text.length.toLocaleString() + ' 字 · 仅当前页面使用';
+      const siteLabel = state.site === 'youtube' ? 'YouTube ' : '';
+      return siteLabel + source + ' · ' + state.text.length.toLocaleString() + ' 字 · 仅当前页面使用';
     }
+    if (state.loginRequired) return '需要登录或年龄验证，暂不支持';
     if (state.loadError) return '字幕读取失败';
     return '没有可用字幕';
   }
@@ -630,8 +653,16 @@
     }
     if (els.transcribe) {
       els.transcribe.hidden = state.transcribing;
-      els.transcribe.disabled = Boolean(summaryBusy || state.qaStreaming || !state.bvid);
-      els.transcribe.textContent = state.transcribing ? '正在语音转写…' : '没有字幕？改用语音转写';
+      els.transcribe.disabled = Boolean(
+        summaryBusy || state.qaStreaming || !state.bvid || state.loginRequired
+      );
+      if (state.transcribing) {
+        els.transcribe.textContent = '正在语音转写…';
+      } else if (state.loginRequired) {
+        els.transcribe.textContent = '该视频需要登录，暂不支持转写';
+      } else {
+        els.transcribe.textContent = '没有字幕？改用语音转写';
+      }
     }
 
     const canAsk = Boolean(state.text || state.summary);
@@ -831,10 +862,12 @@
       try { state.port.disconnect(); } catch (e) { /* ignore */ }
       state.port = null;
     }
+    state.site = route.site || 'bilibili';
     state.bvid = route.bvid;
     state.p = route.p;
     state.aid = 0;
     state.cid = 0;
+    state.loginRequired = false;
     state.title = '';
     state.langLabel = '';
     state.subtitleSource = '';
@@ -881,6 +914,12 @@
   }
 
   async function loadContext() {
+    if (!state.bvid || state.loading) return;
+    if (state.site === 'youtube') return loadYouTubeContext();
+    return loadBilibiliContext();
+  }
+
+  async function loadBilibiliContext() {
     if (!state.bvid || state.loading) return;
     // 捕获本次加载的 ID；之后所有请求都用局部值，不再读取可变的 state
     const routeKey = state.routeKey;
@@ -960,7 +999,7 @@
       state.langLabel = subtitle.lan_doc || subtitle.lan || '';
       state.subtitleSource = 'subtitle';
       clearNotice();
-      await loadCachedSummary(bvid, cid, routeKey, textSignature(text));
+      await loadCachedSummary(cid, routeKey, textSignature(text));
       if (stale() || state.cid !== cid) return;
       state.loading = false;
       renderInfo();
@@ -983,6 +1022,177 @@
     }
   }
 
+  /* --------------------------- YouTube 字幕 --------------------------- */
+
+  function requestYouTubePlayerOnce(timeoutMs) {
+    return new Promise((resolve) => {
+      const id = 'yt-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      let settled = false;
+      const onMessage = (event) => {
+        if (event.source !== window) return;
+        const data = event.data;
+        if (!data || data.__vsaYtResponse !== true || data.id !== id) return;
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        resolve(data.data || null);
+      };
+      window.addEventListener('message', onMessage);
+      window.postMessage({ __vsaYtRequest: true, id: id }, '*');
+      setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        resolve(null);
+      }, timeoutMs);
+    });
+  }
+
+  async function requestYouTubePlayer() {
+    for (let i = 0; i < 6; i += 1) {
+      const info = await requestYouTubePlayerOnce(900);
+      if (info && info.ok) return info;
+      if (info && info.reason === 'not-watch') return info;
+      await sleep(350);
+    }
+    return null;
+  }
+
+  async function fetchYouTubeCaption(url) {
+    try {
+      const response = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+      if (response.ok) {
+        const text = await response.text();
+        if (text) return text;
+      }
+    } catch (e) {
+      // 跨域或网络失败时交给后台代取
+    }
+    const result = await sendMessage({ type: 'FETCH_CAPTION', url: url });
+    if (!result || !result.ok) {
+      throw new Error((result && result.error) || 'YouTube 字幕内容读取失败');
+    }
+    return result.text;
+  }
+
+  async function loadYouTubeContext() {
+    const routeKey = state.routeKey;
+    const videoId = state.bvid;
+    state.loading = true;
+    state.loadError = '';
+    state.loginRequired = false;
+    renderInfo();
+    renderButtons();
+    renderNotice();
+
+    const stale = () => routeKey !== state.routeKey ||
+      state.bvid !== videoId || state.site !== 'youtube';
+
+    try {
+      const info = await requestYouTubePlayer();
+      if (stale()) return;
+      if (!info || !info.ok) {
+        throw new Error('读取 YouTube 播放器信息超时，请刷新页面后重试。');
+      }
+
+      state.title = info.title || state.title ||
+        document.title.replace(/\s*-\s*YouTube\s*$/, '');
+      state.cid = 0;
+      renderInfo();
+
+      if (info.loginRequired) {
+        state.loginRequired = true;
+        state.text = '';
+        state.subtitleSource = '';
+        state.langLabel = '';
+        renderInfo();
+        showNotice(
+          'info',
+          '该 YouTube 视频需要登录或年龄验证。扩展不读取浏览器 Cookie，暂不支持；请换一个公开视频。'
+        );
+        return;
+      }
+
+      if (info.isLive) {
+        state.text = '';
+        state.subtitleSource = '';
+        state.langLabel = '';
+        showNotice('info', 'YouTube 直播暂不支持字幕总结，请等直播结束或换一个普通视频。');
+        return;
+      }
+
+      if (info.playabilityStatus && info.playabilityStatus !== 'OK') {
+        state.text = '';
+        state.subtitleSource = '';
+        state.langLabel = '';
+        showNotice(
+          'info',
+          '该 YouTube 视频当前不可播放（' +
+            (info.playabilityReason || info.playabilityStatus) +
+            '），无法读取字幕。'
+        );
+        return;
+      }
+
+      const caption = YT.pickCaption(info.captions);
+      if (!caption) {
+        state.subtitleSource = '';
+        state.langLabel = '';
+        showNotice(
+          'info',
+          '这个 YouTube 视频没有可用字幕。可以让本地 Whisper 用 yt-dlp 获取音频并转成文字（中间文件用完即删）。',
+          { label: '语音转写', onClick: startTranscription }
+        );
+        return;
+      }
+
+      const body = await fetchYouTubeCaption(YT.withJson3(caption.baseUrl));
+      if (stale()) return;
+      const cues = YT.parseCaptionBody(body);
+      const duration = Number(info.duration) || currentMediaDuration() || 0;
+      const check = assessSubtitle(cues, duration);
+      if (!check.ok) {
+        state.text = '';
+        state.subtitleSource = '';
+        state.langLabel = '';
+        showNotice(
+          'info',
+          '读到的字幕和当前视频对不上（' + check.reason + '），已按无字幕处理。可以改用语音转写。',
+          { label: '语音转写', onClick: startTranscription }
+        );
+        return;
+      }
+
+      const text = CORE.cuesToText(cues, { maxChars: MAX_SUBTITLE_CHARS });
+      if (!text) throw new Error('该字幕内容为空。');
+
+      state.text = text;
+      state.langLabel = caption.name || caption.languageCode || '';
+      state.subtitleSource = 'subtitle';
+      clearNotice();
+      await loadCachedSummary('yt:' + videoId, routeKey, textSignature(text));
+      if (stale()) return;
+      state.loading = false;
+      renderInfo();
+      renderButtons();
+    } catch (err) {
+      if (stale()) return;
+      state.loadError = (err && err.message) || '读取 YouTube 字幕失败';
+      showNotice('error', state.loadError, {
+        label: '重新读取',
+        onClick: () => loadContext()
+      });
+    } finally {
+      if (routeKey === state.routeKey && state.bvid === videoId && state.site === 'youtube') {
+        state.loading = false;
+        renderInfo();
+        renderButtons();
+        renderNotice();
+        renderSummary();
+      }
+    }
+  }
+
   /** 字幕文本指纹：用于确认缓存总结对应的是同一份字幕 */
   function textSignature(text) {
     const value = String(text || '');
@@ -993,17 +1203,22 @@
     return value.length + ':' + (hash >>> 0).toString(36);
   }
 
-  async function loadCachedSummary(bvid, cid, routeKey, textSig) {
-    if (!cid || !textSig || state.summary) return;
+  async function loadCachedSummary(keySuffix, routeKey, textSig) {
+    if (!keySuffix || !textSig || state.summary) return;
+    const bvid = state.bvid;
+    const cid = state.cid;
+    const site = state.site;
     try {
-      const key = 'vsa:summary:' + cid;
+      const key = 'vsa:summary:' + keySuffix;
       const stored = await chrome.storage.local.get(key);
       // 异步返回后必须确认仍是同一个视频，避免把别的视频的总结贴过来
-      if (routeKey !== state.routeKey || state.cid !== cid || state.bvid !== bvid) return;
+      if (routeKey !== state.routeKey || state.cid !== cid ||
+          state.bvid !== bvid || state.site !== site) return;
       const record = stored && stored[key];
       if (!record || !record.summary) return;
+      if (record.site && record.site !== site) return;
       if (record.bvid && bvid && record.bvid !== bvid) return;
-      if (record.cid && Number(record.cid) !== Number(cid)) return;
+      if (record.cid && cid && Number(record.cid) !== Number(cid)) return;
       // 只复用同一份字幕生成的总结；旧版本无指纹的记录不再自动套用
       if (record.textSig !== textSig) return;
       state.summary = record.summary;
@@ -1078,7 +1293,7 @@
   }
 
   async function startTranscription() {
-    if (state.transcribing || !state.bvid) return;
+    if (state.transcribing || !state.bvid || state.loginRequired) return;
     const routeKey = state.routeKey;
     state.transcribing = true;
     showNotice('info', '正在连接本地 Whisper 服务…');
@@ -1120,20 +1335,33 @@
       }
       if (stale()) return;
 
-      const ids = await ensureVideoIds(routeKey);
-      if (!ids || stale()) return;
+      let payload;
+      if (state.site === 'youtube') {
+        showNotice('info', '正在通过本地 yt-dlp 获取 YouTube 音频…');
+        payload = {
+          pageUrl: 'https://www.youtube.com/watch?v=' + encodeURIComponent(state.bvid),
+          site: 'youtube',
+          title: state.title
+        };
+      } else {
+        const ids = await ensureVideoIds(routeKey);
+        if (!ids || stale()) return;
 
-      showNotice('info', '正在获取音频流…');
-      const audioUrl = await getAudioUrl(ids.bvid, ids.cid);
-      if (stale()) return;
+        showNotice('info', '正在获取音频流…');
+        const audioUrl = await getAudioUrl(ids.bvid, ids.cid);
+        if (stale()) return;
+
+        payload = {
+          audioUrl: audioUrl,
+          referer: 'https://www.bilibili.com/video/' + ids.bvid,
+          site: 'bilibili',
+          title: state.title
+        };
+      }
 
       const started = await sendMessage({
         type: 'WHISPER_START',
-        payload: {
-          audioUrl: audioUrl,
-          referer: 'https://www.bilibili.com/video/' + ids.bvid,
-          title: state.title
-        }
+        payload: payload
       });
       if (!started || !started.ok) {
         throw new Error((started && started.error) || '创建转写任务失败');
@@ -1275,6 +1503,8 @@
     state.summaryBackup = null;
     const bvid = state.bvid;
     const cid = state.cid;
+    const site = state.site;
+    const keySuffix = site === 'youtube' ? 'yt:' + bvid : cid;
     const title = state.title;
     const source = state.subtitleSource || 'subtitle';
 
@@ -1298,6 +1528,9 @@
       payload: {
         bvid: bvid,
         cid: cid,
+        keySuffix: keySuffix,
+        site: site,
+        videoId: bvid,
         title: title,
         summary: text,
         source: source,
@@ -1305,7 +1538,8 @@
         textSig: textSignature(state.text)
       }
     });
-    if (result && result.ok && state.cid === cid) {
+    if (result && result.ok && state.cid === cid &&
+        state.bvid === bvid && state.site === site) {
       state.summarySaved = true;
       renderInfo();
       if (!warning && state.summaryMode === 'detailed') {
@@ -1674,7 +1908,7 @@
     }
     buildPanel();
     applyRouteVisibility(true);
-    const key = route.bvid + '#' + route.p;
+    const key = route.key || (route.bvid + '#' + route.p);
     if (key === state.routeKey) return;
     state.routeKey = key;
     resetForVideo(route);
@@ -1979,6 +2213,10 @@
       .fab { right: 16px; bottom: 110px; }
     }
   `;
+
+  // YouTube 是 SPA：URL 轮询之外，再监听它自己的导航事件，尽快切换视频上下文
+  document.addEventListener('yt-navigate-finish', () => syncRoute());
+  window.addEventListener('yt-page-data-updated', () => syncRoute());
 
   syncRoute();
 })();

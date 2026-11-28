@@ -1,6 +1,6 @@
 ﻿# 一次性的本地 Whisper 环境准备：
 # 1. 在运行目录创建 Python 3.11 环境（默认 whisper-service\runtime）
-# 2. 安装 faster-whisper + CUDA 运行库
+# 2. 安装 faster-whisper + CUDA 运行库 + yt-dlp（YouTube 无字幕转写用）
 # 3. 下载 large-v3-turbo 模型（优先 ModelScope，失败再走 HF 镜像）
 # 4. 写入 config.json
 #

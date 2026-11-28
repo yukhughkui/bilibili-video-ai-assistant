@@ -101,6 +101,8 @@ async function listSummaryRecords() {
       key,
       bvid: value.bvid || '',
       cid: value.cid || 0,
+      site: value.site || 'bilibili',
+      videoId: value.videoId || value.bvid || '',
       title: value.title || '未命名视频',
       createdAt: value.createdAt || 0,
       chars: value.summary ? value.summary.length : 0,
@@ -114,11 +116,15 @@ async function listSummaryRecords() {
 }
 
 async function saveSummaryRecord(payload) {
-  const key = SUMMARY_PREFIX + (payload.cid || payload.bvid);
+  const suffix = payload.keySuffix || payload.cid || payload.bvid;
+  if (!suffix) throw new Error('缺少视频标识，无法保存总结。');
+  const key = SUMMARY_PREFIX + suffix;
   await chrome.storage.local.set({
     [key]: {
       bvid: payload.bvid || '',
       cid: payload.cid || 0,
+      site: payload.site || 'bilibili',
+      videoId: payload.videoId || payload.bvid || '',
       title: payload.title || '',
       summary: payload.summary || '',
       source: payload.source || 'subtitle',
@@ -162,6 +168,34 @@ async function fetchSubtitleJson(url) {
   const text = await response.text();
   if (text.length > 8 * 1024 * 1024) throw new Error('字幕文件过大');
   return JSON.parse(text);
+}
+
+function isAllowedCaptionUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.hostname !== 'www.youtube.com' && parsed.hostname !== 'youtube.com') {
+      return false;
+    }
+    return parsed.pathname === '/api/timedtext';
+  } catch (e) {
+    return false;
+  }
+}
+
+async function fetchCaptionText(url) {
+  if (!isAllowedCaptionUrl(url)) {
+    throw new Error('字幕地址不在允许范围内');
+  }
+  const response = await fetch(url, {
+    credentials: 'omit',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!response.ok) throw new Error(`字幕下载失败（HTTP ${response.status}）`);
+  const text = await response.text();
+  if (text.length > 8 * 1024 * 1024) throw new Error('字幕文件过大');
+  return text;
 }
 
 function sleep(ms) {
@@ -317,6 +351,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case 'FETCH_SUBTITLE':
         return { ok: true, data: await fetchSubtitleJson(message.url) };
+
+      case 'FETCH_CAPTION':
+        return { ok: true, text: await fetchCaptionText(message.url) };
 
       case 'WHISPER_HEALTH': {
         const settings = await getSettings();

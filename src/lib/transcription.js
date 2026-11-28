@@ -63,7 +63,9 @@ export async function startTranscription(settings, payload) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        audio_url: payload.audioUrl,
+        audio_url: payload.audioUrl || '',
+        page_url: payload.pageUrl || '',
+        site: payload.site || '',
         referer: payload.referer || '',
         title: payload.title || ''
       }),

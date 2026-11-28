@@ -426,8 +426,10 @@
 
       const meta = document.createElement('div');
       meta.className = 'summary-meta';
+      const site = record.site === 'youtube' ? 'YouTube' : 'B站';
       meta.textContent = (record.mode === 'detailed' ? '详细 · ' : '') +
-        (record.bvid || '') + ' · ' + record.chars + ' 字 · ' + formatDate(record.createdAt);
+        site + ' · ' + (record.videoId || record.bvid || '') + ' · ' +
+        record.chars + ' 字 · ' + formatDate(record.createdAt);
 
       const toggle = document.createElement('button');
       toggle.type = 'button';
