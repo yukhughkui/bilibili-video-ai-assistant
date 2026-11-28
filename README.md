@@ -458,6 +458,11 @@ node --check src/options.js
 
 ## 更新记录
 
+### 1.5.2
+
+- 修复快速设置保存自定义提供方时误报「Base URL 需为 http(s) 地址」：保存校验改为读取 `customBaseUrl / customApiKey / customModel`，合法地址可以正常保存。
+- 非法地址仍会提示格式问题；域名权限被拒绝或当前页面无法申请权限时，会显示单独的权限提示。
+
 ### 1.5.1
 
 - 修复设置页的提供方字段显示：选「DeepSeek 官方」时只显示官方 API Key 与模型，选「自定义」时只显示 Base URL、自定义 Key 与自定义模型。

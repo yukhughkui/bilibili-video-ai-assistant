@@ -465,7 +465,12 @@
       }
       const patch = buildPatch();
       if (patch.provider === 'custom') {
-        const check = validateCustom(patch);
+        // buildPatch 用 customXxx 字段，validateCustom 接收统一的 baseUrl / apiKey / model
+        const check = validateCustom({
+          baseUrl: patch.customBaseUrl,
+          apiKey: patch.customApiKey,
+          model: patch.customModel
+        });
         if (!check.ok) {
           setStatus(saveStatus, check.error, 'err');
           return;

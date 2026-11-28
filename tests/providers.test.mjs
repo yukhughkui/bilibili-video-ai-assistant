@@ -91,6 +91,11 @@ assert.match(quick, /REQUEST_ORIGIN_PERMISSION/);
 assert.match(quick, /deepseekFields\.hidden = isCustom;/);
 assert.match(quick, /customFields\.hidden = !isCustom;/);
 assert.doesNotMatch(quick, /deepseekFields\.hidden = !isCustom/);
+assert.match(
+  quick,
+  /validateCustom\(\{\s*baseUrl: patch\.customBaseUrl,\s*apiKey: patch\.customApiKey,\s*model: patch\.customModel\s*\}\)/,
+  '保存时要用 customXxx 字段做自定义服务校验'
+);
 pass('快速设置 / 弹窗同样支持提供方切换、自定义字段与测试连接');
 
 const optionsUpdate = optionsJs.match(/function updateProviderUI\(\) \{([\s\S]*?)\n  \}/);
@@ -101,7 +106,7 @@ assert.doesNotMatch(optionsUpdate[1], /\.value\s*=(?!=)/, '切换提供方时不
 assert.doesNotMatch(quickUpdate[1], /\.value\s*=(?!=)/, '切换提供方时不能清空或覆盖已填值');
 pass('切换提供方只切换显示，不覆盖两组已填配置');
 
-assert.equal(manifest.version, '1.5.1');
-pass('版本已升级到 1.5.1');
+assert.equal(manifest.version, '1.5.2');
+pass('版本已升级到 1.5.2');
 
 console.log(`\n${passed} passed`);
