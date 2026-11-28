@@ -6,8 +6,27 @@
  * 思考内容通过 reasoning_content 返回，会占用输出额度。长字幕下可能出现
  * “只有思考、没有正文”的空结果，因此这里统一关闭思考模式，直接取正文。
  */
-const API_BASE = 'https://api.deepseek.com';
-const TIMEOUT_MESSAGE = 'DeepSeek 响应超时，请稍后重试。';
+const DEFAULT_API_BASE = 'https://api.deepseek.com';
+const TIMEOUT_MESSAGE = '响应超时，请稍后重试。';
+
+function providerLabel(provider) {
+  return provider === 'custom' ? '自定义模型服务' : 'DeepSeek';
+}
+
+/** 统一拼接 <base>/chat/completions；自定义 Base URL 缺省时报错，不静默回退到官方地址 */
+function chatCompletionsUrl(baseUrl, provider) {
+  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!base) {
+    if (provider === 'custom') {
+      const error = new Error('自定义模型服务缺少 Base URL，请在扩展设置中填写。');
+      error.code = 'BAD_BASE_URL';
+      throw error;
+    }
+    return DEFAULT_API_BASE + '/chat/completions';
+  }
+  if (/\/chat\/completions$/i.test(base)) return base;
+  return base + '/chat/completions';
+}
 
 /** 从错误详情里提取 DeepSeek 的 request_id，便于用户反馈问题 */
 function extractRequestId(detail) {
@@ -15,16 +34,16 @@ function extractRequestId(detail) {
   return match ? match[1] : '';
 }
 
-/** DeepSeek 内容审核拒绝（Content Exists Risk），不是参数或模型名错误。只识别并提示，不改写问题、不重试绕过。 */
+/** 内容审核拒绝（Content Exists Risk），不是参数或模型名错误。只识别并提示，不改写问题、不重试绕过。 */
 function isContentRisk(detail, code) {
   const text = String(detail || '') + ' ' + String(code || '');
   return /content\s*exists\s*risk/i.test(text) || /content[_\s-]?risk/i.test(text);
 }
 
-function contentRiskError(detail) {
+function contentRiskError(detail, provider) {
   const requestId = extractRequestId(detail);
   const message =
-    'DeepSeek 内容审核拒绝了这次请求，不是模型名称或参数错误。' +
+    providerLabel(provider) + ' 内容审核拒绝了这次请求，不是模型名称或参数错误。' +
     '请换一种更中性的问法；如果生成总结时也报同样的错，说明是字幕内容触发审核，可以尝试更换模型或服务商。' +
     (requestId ? `（request_id: ${requestId}）` : '');
   const error = new Error(message);
@@ -32,18 +51,19 @@ function contentRiskError(detail) {
   return error;
 }
 
-function friendlyStatusError(status, detail, code) {
+function friendlyStatusError(status, detail, code, provider) {
+  const label = providerLabel(provider);
   const table = {
-    400: '请求参数有误，请检查模型名称或输入内容。',
-    401: 'DeepSeek API Key 无效，请在扩展设置中重新填写。',
-    402: 'DeepSeek 账户余额不足，请充值后再试。',
-    403: '请求被拒绝，请检查账户状态或 API Key 权限。',
-    422: '请求内容无法处理，可能是字幕过长，请重试。',
-    429: '请求过于频繁，请稍等一会儿再试。',
-    500: 'DeepSeek 服务内部错误，请稍后重试。',
-    503: 'DeepSeek 服务繁忙，请稍后重试。'
+    400: `${label} 请求参数有误，请检查模型名称、Base URL 或输入内容。`,
+    401: `${label} API Key 无效，请在扩展设置中重新填写。`,
+    402: `${label} 账户余额不足，请充值后再试。`,
+    403: `${label} 请求被拒绝，请检查账户状态或 API Key 权限。`,
+    422: `${label} 请求内容无法处理，可能是字幕过长，请重试。`,
+    429: `${label} 请求过于频繁，请稍等一会儿再试。`,
+    500: `${label} 服务内部错误，请稍后重试。`,
+    503: `${label} 服务繁忙，请稍后重试。`
   };
-  const base = table[status] || `DeepSeek 请求失败（HTTP ${status}）。`;
+  const base = table[status] || `${label}请求失败（HTTP ${status}）。`;
   const extra = [detail, code].filter(Boolean).join('，');
   return extra ? `${base}（${extra}）` : base;
 }
@@ -71,34 +91,35 @@ async function readErrorPayload(response) {
   }
 }
 
-function apiFailureFromBody(data) {
+function apiFailureFromBody(data, provider) {
   if (!data || typeof data !== 'object') return null;
   const error = data.error;
   if (error && typeof error === 'object') {
     const message = String(error.message || '未知错误').trim();
     const code = String(error.code || error.type || '').trim();
-    if (isContentRisk(message, code)) return contentRiskError(message);
+    if (isContentRisk(message, code)) return contentRiskError(message, provider);
     const suffix = code && !message.includes(code) ? `（code: ${code}）` : '';
-    const failure = new Error(`DeepSeek 返回错误：${message}${suffix}`);
+    const failure = new Error(`${providerLabel(provider)} 返回错误：${message}${suffix}`);
     failure.code = 'API_ERROR';
     return failure;
   }
   if (data.type === 'error' && data.message) {
-    const failure = new Error(`DeepSeek 返回错误：${String(data.message).trim()}`);
+    const failure = new Error(`${providerLabel(provider)} 返回错误：${String(data.message).trim()}`);
     failure.code = 'API_ERROR';
     return failure;
   }
   return null;
 }
 
-async function requestChat({ apiKey, model, messages, temperature, stream, maxTokens, signal }) {
+async function requestChat({ apiKey, model, baseUrl, provider = 'deepseek', messages, temperature, stream, maxTokens, signal }) {
+  const url = chatCompletionsUrl(baseUrl, provider);
   const body = {
     model: model || 'deepseek-flash',
     messages,
-    stream: Boolean(stream),
-    // 关闭思考模式，避免 reasoning_content 占用输出额度导致正文为空
-    thinking: { type: 'disabled' }
+    stream: Boolean(stream)
   };
+  // thinking 是 DeepSeek 专属参数，自定义 / OpenAI 兼容服务不发送
+  if (provider !== 'custom') body.thinking = { type: 'disabled' };
   if (typeof temperature === 'number') body.temperature = temperature;
   if (typeof maxTokens === 'number') body.max_tokens = maxTokens;
 
@@ -110,7 +131,7 @@ async function requestChat({ apiKey, model, messages, temperature, stream, maxTo
 
   let response;
   try {
-    response = await fetch(`${API_BASE}/chat/completions`, {
+    response = await fetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -118,15 +139,16 @@ async function requestChat({ apiKey, model, messages, temperature, stream, maxTo
     });
   } catch (err) {
     if (err && (err.name === 'AbortError' || (signal && signal.aborted))) throw err;
-    const error = new Error('无法连接 DeepSeek API，请检查网络或代理设置。');
+    const label = providerLabel(provider);
+    const error = new Error(`无法连接${label}，请检查 Base URL、网络或代理设置。`);
     error.code = 'NETWORK';
     throw error;
   }
 
   if (!response.ok) {
     const { detail, code } = await readErrorPayload(response);
-    if (isContentRisk(detail, code)) throw contentRiskError(detail);
-    const error = new Error(friendlyStatusError(response.status, detail, code));
+    if (isContentRisk(detail, code)) throw contentRiskError(detail, provider);
+    const error = new Error(friendlyStatusError(response.status, detail, code, provider));
     error.status = response.status;
     error.code = response.status === 401 ? 'BAD_KEY' : 'API_ERROR';
     throw error;
@@ -134,9 +156,9 @@ async function requestChat({ apiKey, model, messages, temperature, stream, maxTo
   return response;
 }
 
-function checkKey(apiKey) {
+function checkKey(apiKey, provider) {
   if (!apiKey) {
-    const error = new Error('还没有配置 DeepSeek API Key。');
+    const error = new Error(`还没有配置${providerLabel(provider)} API Key。`);
     error.code = 'NO_KEY';
     throw error;
   }
@@ -158,7 +180,7 @@ function extractText(value) {
   return '';
 }
 
-function buildEmptyError(stats, context) {
+function buildEmptyError(stats, context, provider) {
   const pieces = [];
   if (stats.finishReason === 'length') {
     pieces.push('输出达到长度上限（finish_reason=length）');
@@ -182,14 +204,16 @@ function buildEmptyError(stats, context) {
     pieces.push('没有收到任何正文');
   }
 
-  pieces.push('请重试；如果持续出现，请确认模型填写为 deepseek-flash');
-  const error = new Error(`DeepSeek 未返回内容：${pieces.join('；')}。`);
+  pieces.push(provider === 'custom'
+    ? '请重试；如果持续出现，请检查模型名与 Base URL'
+    : '请重试；如果持续出现，请确认模型填写为 deepseek-flash');
+  const error = new Error(`${providerLabel(provider)} 未返回内容：${pieces.join('；')}。`);
   error.code = 'EMPTY_RESPONSE';
   return error;
 }
 
-function makeTimeoutError() {
-  const error = new Error(TIMEOUT_MESSAGE);
+function makeTimeoutError(provider) {
+  const error = new Error(`${providerLabel(provider)} ${TIMEOUT_MESSAGE}`);
   error.code = 'TIMEOUT';
   return error;
 }
@@ -198,8 +222,8 @@ function makeTimeoutError() {
  * 流式对话；onDelta 收到增量正文。
  * 若整段响应没有正文，会抛出带真实原因的异常（finish_reason / 思考内容 / 响应类型）。
  */
-export async function streamChat({ apiKey, model, messages, temperature = 0.3, maxTokens, signal, onDelta }, options = {}) {
-  checkKey(apiKey);
+export async function streamChat({ apiKey, model, baseUrl, provider = 'deepseek', messages, temperature = 0.3, maxTokens, signal, onDelta }, options = {}) {
+  checkKey(apiKey, provider);
   // onDelta 必须放在第一个参数里；同时兼容旧调用方放在第二个参数（options）的写法。
   const emit = typeof onDelta === 'function'
     ? onDelta
@@ -235,6 +259,8 @@ export async function streamChat({ apiKey, model, messages, temperature = 0.3, m
     const response = await requestChat({
       apiKey,
       model,
+      baseUrl,
+      provider,
       messages,
       temperature,
       maxTokens,
@@ -246,7 +272,7 @@ export async function streamChat({ apiKey, model, messages, temperature = 0.3, m
     // 某些代理/网关会把流式请求当作普通 JSON 返回
     if (contentType.includes('application/json')) {
       const data = await response.json().catch(() => null);
-      const failure = apiFailureFromBody(data);
+      const failure = apiFailureFromBody(data, provider);
       if (failure) throw failure;
       const choice = data && data.choices && data.choices[0];
       const message = choice && choice.message;
@@ -256,11 +282,11 @@ export async function streamChat({ apiKey, model, messages, temperature = 0.3, m
         return;
       }
       stats.finishReason = (choice && choice.finish_reason) || '';
-      throw buildEmptyError(stats, { status: response.status, contentType, rawHead: '' });
+      throw buildEmptyError(stats, { status: response.status, contentType, rawHead: '' }, provider);
     }
 
     if (!response.body) {
-      throw buildEmptyError(stats, { status: response.status, contentType, rawHead: '' });
+      throw buildEmptyError(stats, { status: response.status, contentType, rawHead: '' }, provider);
     }
 
     const reader = response.body.getReader();
@@ -287,7 +313,7 @@ export async function streamChat({ apiKey, model, messages, temperature = 0.3, m
       }
       stats.parsed += 1;
 
-      const failure = apiFailureFromBody(json);
+      const failure = apiFailureFromBody(json, provider);
       if (failure) throw failure;
 
       const choice = json.choices && json.choices[0];
@@ -323,10 +349,10 @@ export async function streamChat({ apiKey, model, messages, temperature = 0.3, m
     if (buffer.trim()) consumeLine(buffer);
 
     if (!stats.contentChars) {
-      throw buildEmptyError(stats, { status: response.status, contentType, rawHead });
+      throw buildEmptyError(stats, { status: response.status, contentType, rawHead }, provider);
     }
   } catch (err) {
-    if (timedOut) throw makeTimeoutError();
+    if (timedOut) throw makeTimeoutError(provider);
     throw err;
   } finally {
     clearTimeout(timer);
@@ -338,8 +364,8 @@ export async function streamChat({ apiKey, model, messages, temperature = 0.3, m
  * 非流式对话，用于长视频的分段摘要等中间步骤。
  * 返回正文；正文为空时抛出带 finish_reason 的具体原因。
  */
-export async function completeChat({ apiKey, model, messages, temperature = 0.2, maxTokens = 800, signal }, options = {}) {
-  checkKey(apiKey);
+export async function completeChat({ apiKey, model, baseUrl, provider = 'deepseek', messages, temperature = 0.2, maxTokens = 800, signal }, options = {}) {
+  checkKey(apiKey, provider);
   const timeoutMs = options.timeoutMs || 180000;
   const timeoutController = new AbortController();
   let timedOut = false;
@@ -357,6 +383,8 @@ export async function completeChat({ apiKey, model, messages, temperature = 0.2,
     const response = await requestChat({
       apiKey,
       model,
+      baseUrl,
+      provider,
       messages,
       temperature,
       maxTokens,
@@ -368,10 +396,10 @@ export async function completeChat({ apiKey, model, messages, temperature = 0.2,
     try {
       data = await response.json();
     } catch (e) {
-      throw new Error('DeepSeek 返回的响应不是有效 JSON，请检查网络或代理设置。');
+      throw new Error(`${providerLabel(provider)} 返回的响应不是有效 JSON，请检查 Base URL、网络或代理设置。`);
     }
 
-    const failure = apiFailureFromBody(data);
+    const failure = apiFailureFromBody(data, provider);
     if (failure) throw failure;
 
     const choice = data && data.choices && data.choices[0];
@@ -386,11 +414,11 @@ export async function completeChat({ apiKey, model, messages, temperature = 0.2,
         finishReason: (choice && choice.finish_reason) || '',
         sawDone: true
       };
-      throw buildEmptyError(stats, { status: response.status, contentType: 'application/json', rawHead: '' });
+      throw buildEmptyError(stats, { status: response.status, contentType: 'application/json', rawHead: '' }, provider);
     }
     return content;
   } catch (err) {
-    if (timedOut) throw makeTimeoutError();
+    if (timedOut) throw makeTimeoutError(provider);
     throw err;
   } finally {
     clearTimeout(timer);

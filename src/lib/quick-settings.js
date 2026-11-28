@@ -149,13 +149,69 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  const DEFAULT_CUSTOM_BASE = 'https://api.apiget.store/v1';
+
   function normalizeSettings(raw) {
     const source = raw && typeof raw === 'object' ? raw : {};
     return {
+      provider: source.provider === 'custom' ? 'custom' : 'deepseek',
       deepseekApiKey: typeof source.deepseekApiKey === 'string' ? source.deepseekApiKey : '',
       model: typeof source.model === 'string' && source.model.trim() ? source.model.trim() : 'deepseek-flash',
+      customBaseUrl: typeof source.customBaseUrl === 'string' && source.customBaseUrl.trim()
+        ? source.customBaseUrl.trim()
+        : DEFAULT_CUSTOM_BASE,
+      customApiKey: typeof source.customApiKey === 'string' ? source.customApiKey : '',
+      customModel: typeof source.customModel === 'string' ? source.customModel.trim() : '',
       detailedMode: source.detailedMode === true,
       paused: source.paused === true
+    };
+  }
+
+  function originPattern(baseUrl) {
+    try {
+      const url = new URL(String(baseUrl || '').trim());
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+      return url.origin + '/*';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function requestOriginPermission(pattern) {
+    return new Promise((resolve) => {
+      try {
+        chrome.permissions.request({ origins: [pattern] }, (granted) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message || '无法请求域名权限' });
+            return;
+          }
+          resolve(granted ? { ok: true } : { ok: false, error: '未授权该域名，无法请求自定义服务。' });
+        });
+      } catch (e) {
+        resolve({ ok: false, error: (e && e.message) || '无法请求域名权限' });
+      }
+    });
+  }
+
+  /** 设置页/弹窗直接申请；内容脚本没有 permissions API，交给后台尝试 */
+  async function ensureOriginPermission(baseUrl) {
+    const pattern = originPattern(baseUrl);
+    if (!pattern) return { ok: false, error: 'Base URL 需为 http(s) 地址。' };
+    if (chrome.permissions && chrome.permissions.request) {
+      return requestOriginPermission(pattern);
+    }
+    const result = await sendMessage({ type: 'REQUEST_ORIGIN_PERMISSION', pattern });
+    if (result && result.ok) return { ok: true };
+    if (result && result.code === 'PERMISSION_FAILED') {
+      return {
+        ok: false,
+        error: '当前页面无法申请域名权限，请点浏览器工具栏图标，在快速设置或完整设置页保存一次。'
+      };
+    }
+    return {
+      ok: false,
+      error: (result && result.error) ||
+        '当前页面无法申请域名权限，请点浏览器工具栏图标，在快速设置或完整设置页保存。'
     };
   }
 
@@ -195,24 +251,52 @@
             </section>
 
             <section class="qs-block">
-              <div class="qs-title">DeepSeek</div>
+              <div class="qs-title">模型服务</div>
               <label class="qs-field">
-                <span>API Key</span>
-                <div class="qs-inline">
-                  <input class="qs-input" id="qs-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
-                  <button type="button" class="qs-btn" id="qs-toggle-key">显示</button>
-                </div>
+                <span>提供方</span>
+                <select class="qs-input" id="qs-provider">
+                  <option value="deepseek">DeepSeek 官方</option>
+                  <option value="custom">自定义 / OpenAI 兼容</option>
+                </select>
               </label>
-              <label class="qs-field">
-                <span>模型</span>
-                <input class="qs-input" id="qs-model" type="text" placeholder="deepseek-flash" autocomplete="off" spellcheck="false">
-              </label>
+              <div id="qs-deepseek-fields">
+                <label class="qs-field">
+                  <span>API Key</span>
+                  <div class="qs-inline">
+                    <input class="qs-input" id="qs-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+                    <button type="button" class="qs-btn" id="qs-toggle-key">显示</button>
+                  </div>
+                </label>
+                <label class="qs-field">
+                  <span>模型</span>
+                  <input class="qs-input" id="qs-model" type="text" placeholder="deepseek-flash" autocomplete="off" spellcheck="false">
+                </label>
+              </div>
+              <div id="qs-custom-fields" hidden>
+                <label class="qs-field">
+                  <span>Base URL</span>
+                  <input class="qs-input" id="qs-custom-base" type="text" placeholder="https://api.apiget.store/v1" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="qs-field">
+                  <span>API Key</span>
+                  <div class="qs-inline">
+                    <input class="qs-input" id="qs-custom-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+                    <button type="button" class="qs-btn" id="qs-toggle-custom-key">显示</button>
+                  </div>
+                </label>
+                <label class="qs-field">
+                  <span>模型</span>
+                  <input class="qs-input" id="qs-custom-model" type="text" placeholder="例如 gpt-4o-mini" autocomplete="off" spellcheck="false">
+                </label>
+                <p class="qs-note">请求发往 &lt;Base URL&gt;/chat/completions；保存或测试时会申请该域名权限，密钥只存本机。</p>
+              </div>
               <label class="qs-check">
                 <input type="checkbox" id="qs-detailed">
                 <span>详细模式（更长的分段笔记）</span>
               </label>
               <div class="qs-row">
                 <button type="button" class="qs-btn primary" id="qs-save">保存</button>
+                <button type="button" class="qs-btn" id="qs-test">测试连接</button>
                 <span class="qs-status" id="qs-save-status"></span>
               </div>
             </section>
@@ -251,8 +335,16 @@
     const keyInput = q('#qs-key');
     const toggleKey = q('#qs-toggle-key');
     const modelInput = q('#qs-model');
+    const providerSelect = q('#qs-provider');
+    const deepseekFields = q('#qs-deepseek-fields');
+    const customFields = q('#qs-custom-fields');
+    const customBaseInput = q('#qs-custom-base');
+    const customKeyInput = q('#qs-custom-key');
+    const toggleCustomKey = q('#qs-toggle-custom-key');
+    const customModelInput = q('#qs-custom-model');
     const detailedInput = q('#qs-detailed');
     const saveBtn = q('#qs-save');
+    const testBtn = q('#qs-test');
     const saveStatus = q('#qs-save-status');
     const svcDot = q('#qs-svc-dot');
     const svcStatus = q('#qs-svc-status');
@@ -266,6 +358,34 @@
     let serviceRunning = false;
     let disposed = false;
     let visible = true;
+
+    function updateProviderUI() {
+      const isCustom = providerSelect.value === 'custom';
+      deepseekFields.hidden = isCustom;
+      customFields.hidden = !isCustom;
+    }
+
+    function currentProvider() {
+      return providerSelect.value === 'custom' ? 'custom' : 'deepseek';
+    }
+
+    function customDraft() {
+      return {
+        baseUrl: customBaseInput.value.trim() || DEFAULT_CUSTOM_BASE,
+        apiKey: customKeyInput.value.trim(),
+        model: customModelInput.value.trim()
+      };
+    }
+
+    function validateCustom(draft) {
+      const pattern = originPattern(draft.baseUrl);
+      if (!pattern) {
+        return { ok: false, error: 'Base URL 需为 http(s) 地址，例如 ' + DEFAULT_CUSTOM_BASE };
+      }
+      if (!draft.apiKey) return { ok: false, error: '请填写自定义服务的 API Key。' };
+      if (!draft.model) return { ok: false, error: '请填写自定义服务的模型名。' };
+      return { ok: true };
+    }
 
     function setStatus(node, text, kind) {
       node.textContent = text || '';
@@ -314,10 +434,27 @@
       }
       settings = normalizeSettings(result.settings);
       settingsLoaded = true;
+      providerSelect.value = settings.provider;
       keyInput.value = settings.deepseekApiKey;
       modelInput.value = settings.model;
+      customBaseInput.value = settings.customBaseUrl;
+      customKeyInput.value = settings.customApiKey;
+      customModelInput.value = settings.customModel;
       detailedInput.checked = settings.detailedMode;
+      updateProviderUI();
       updatePauseUI(settings.paused);
+    }
+
+    function buildPatch() {
+      return {
+        provider: currentProvider(),
+        deepseekApiKey: keyInput.value.trim(),
+        model: modelInput.value.trim() || 'deepseek-flash',
+        customBaseUrl: customBaseInput.value.trim() || DEFAULT_CUSTOM_BASE,
+        customApiKey: customKeyInput.value.trim(),
+        customModel: customModelInput.value.trim(),
+        detailedMode: Boolean(detailedInput.checked)
+      };
     }
 
     async function saveSettings() {
@@ -325,13 +462,24 @@
         setStatus(saveStatus, '设置还在读取，请稍后再试', 'err');
         return;
       }
-      const patch = {
-        deepseekApiKey: keyInput.value.trim(),
-        model: modelInput.value.trim() || 'deepseek-flash',
-        detailedMode: Boolean(detailedInput.checked)
-      };
+      const patch = buildPatch();
+      if (patch.provider === 'custom') {
+        const check = validateCustom(patch);
+        if (!check.ok) {
+          setStatus(saveStatus, check.error, 'err');
+          return;
+        }
+      }
       saveBtn.disabled = true;
       setStatus(saveStatus, '保存中…');
+      if (patch.provider === 'custom') {
+        const permission = await ensureOriginPermission(patch.customBaseUrl);
+        if (!permission.ok) {
+          saveBtn.disabled = false;
+          if (!disposed) setStatus(saveStatus, permission.error, 'err');
+          return;
+        }
+      }
       const result = await sendMessage({ type: 'SAVE_SETTINGS', patch });
       saveBtn.disabled = false;
       if (disposed) return;
@@ -344,6 +492,54 @@
         }, 2200);
       } else {
         setStatus(saveStatus, (result && result.error) || '保存失败', 'err');
+      }
+    }
+
+    async function testConnection() {
+      if (!settingsLoaded) {
+        setStatus(saveStatus, '设置还在读取，请稍后再试', 'err');
+        return;
+      }
+      const provider = currentProvider();
+      let draft;
+      if (provider === 'custom') {
+        draft = customDraft();
+        const check = validateCustom(draft);
+        if (!check.ok) {
+          setStatus(saveStatus, check.error, 'err');
+          return;
+        }
+        const permission = await ensureOriginPermission(draft.baseUrl);
+        if (!permission.ok) {
+          if (!disposed) setStatus(saveStatus, permission.error, 'err');
+          return;
+        }
+      } else {
+        draft = {
+          apiKey: keyInput.value.trim(),
+          model: modelInput.value.trim() || 'deepseek-flash',
+          baseUrl: ''
+        };
+        if (!draft.apiKey) {
+          setStatus(saveStatus, '请先填写 DeepSeek API Key。', 'err');
+          return;
+        }
+      }
+      testBtn.disabled = true;
+      setStatus(saveStatus, '正在连接' + (provider === 'custom' ? '自定义模型服务' : 'DeepSeek') + '…');
+      const result = await sendMessage({
+        type: 'TEST_DEEPSEEK',
+        provider,
+        apiKey: draft.apiKey,
+        model: draft.model,
+        baseUrl: draft.baseUrl
+      });
+      testBtn.disabled = false;
+      if (disposed) return;
+      if (result && result.ok) {
+        setStatus(saveStatus, '连接正常：' + (result.reply || 'OK'), 'ok');
+      } else {
+        setStatus(saveStatus, (result && result.error) || '连接失败', 'err');
       }
     }
 
@@ -439,10 +635,17 @@
     closeBtn.addEventListener('click', close);
     pauseBtn.addEventListener('click', togglePause);
     saveBtn.addEventListener('click', saveSettings);
+    testBtn.addEventListener('click', testConnection);
+    providerSelect.addEventListener('change', updateProviderUI);
     toggleKey.addEventListener('click', () => {
       const showing = keyInput.type === 'text';
       keyInput.type = showing ? 'password' : 'text';
       toggleKey.textContent = showing ? '显示' : '隐藏';
+    });
+    toggleCustomKey.addEventListener('click', () => {
+      const showing = customKeyInput.type === 'text';
+      customKeyInput.type = showing ? 'password' : 'text';
+      toggleCustomKey.textContent = showing ? '显示' : '隐藏';
     });
     svcRefresh.addEventListener('click', refreshHealth);
     svcStop.addEventListener('click', stopService);

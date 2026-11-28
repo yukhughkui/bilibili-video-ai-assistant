@@ -411,7 +411,7 @@
             <span class="logo">AI</span>
             <span class="brand-text">
               <span class="brand-name">视频 AI 助手</span>
-              <span class="brand-sub">DeepSeek 驱动 · 只看这个视频</span>
+              <span class="brand-sub">DeepSeek / 自定义 · 只看这个视频</span>
             </span>
           </div>
           <div class="head-actions">
@@ -1547,7 +1547,7 @@
       renderSummary();
       renderInfo();
       renderButtons();
-      showNotice('error', 'DeepSeek 这次没有返回内容，请重试。');
+      showNotice('error', '模型服务这次没有返回内容，请重试。');
       return;
     }
     state.summaryBackup = null;
@@ -1608,7 +1608,7 @@
     renderInfo();
     renderButtons();
     if (message && message.code === 'NO_KEY') {
-      showNotice('error', message.message || '还没有配置 DeepSeek API Key。', {
+      showNotice('error', message.message || '还没有配置模型服务的 API Key。', {
         label: '打开设置',
         onClick: openQuickSettings
       });
@@ -1715,7 +1715,7 @@
         answer.pending = false;
         answer.failed = true;
         if (message.code === 'NO_KEY') {
-          answer.content = '还没有配置 DeepSeek API Key，请先在设置中填写。';
+          answer.content = '还没有配置模型服务的 API Key，请先在设置中填写。';
         } else {
           answer.content = answer.content
             ? answer.content + '\n\n（回答中断：' + (message.message || '请求失败') + '）'
@@ -1902,7 +1902,7 @@
         answer.pending = false;
         answer.failed = true;
         if (message.code === 'NO_KEY') {
-          answer.content = '还没有配置 DeepSeek API Key，请先在设置中填写。';
+          answer.content = '还没有配置模型服务的 API Key，请先在设置中填写。';
         } else {
           answer.content = answer.content
             ? answer.content + '\n\n（回答中断：' + (message.message || '请求失败') + '）'

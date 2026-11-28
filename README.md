@@ -2,7 +2,7 @@
 
 把适合文字表达的视频，还原成可读的文本。
 
-一个运行在 Edge / Chromium 上的 Manifest V3 扩展：读取 B 站与 YouTube 视频字幕，用 DeepSeek 生成内容总结，支持详细分段笔记、按时间点展开追问；没有字幕的视频可以调用本机 Whisper 转写，音频不离开本地。
+一个运行在 Edge / Chromium 上的 Manifest V3 扩展：读取 B 站与 YouTube 视频字幕，用 DeepSeek 或自定义 OpenAI 兼容模型生成内容总结，支持详细分段笔记、按时间点展开追问；没有字幕的视频可以调用本机 Whisper 转写，音频不离开本地。
 
 ---
 
@@ -29,7 +29,7 @@
 
 - 自动读取当前 B 站视频的字幕（支持分 P），也支持 YouTube `watch` 页面。
 - 两个站点共用同一套面板、总结、问答与展开流程。
-- 用 DeepSeek 生成结构化总结：一句话概括、核心要点、值得注意的结论、适合谁看。
+- 用 DeepSeek 或自定义 OpenAI 兼容服务生成结构化总结：一句话概括、核心要点、值得注意的结论、适合谁看。
 - 普通模式保持精炼的 3～6 条核心要点。
 
 ### 2. 详细模式
@@ -65,7 +65,7 @@
 ### 6. 快速设置与暂停
 
 - 点浏览器工具栏图标会展开 360px 宽的快速设置面板，不再跳转新标签页。
-- 面板内可直接修改 DeepSeek API Key、模型和详细模式，查看本地转写服务状态并停止服务。
+- 面板内可直接切换模型提供方、修改 Key / 模型与详细模式，查看本地转写服务状态并停止服务；自定义提供方默认预填 `https://api.apiget.store/v1`。
 - 视频面板里的「设置」同样打开页面内浮层，保留「打开完整设置」作为高级入口。
 - 「暂停扩展」会隐藏视频页所有 AI 入口和面板，保留总结与配置数据；浏览器不允许扩展自我禁用，恢复时点工具栏图标即可。
 - 完整设置页继续保留，用于本地服务参数、转写耗时统计和总结记录管理。
@@ -76,7 +76,7 @@
 - 追问与展开会优先引用字幕时间点；字幕没有的背景、概念或推论可以用模型知识补充，但会明确标注为补充内容，不会说成视频里讲过。
 - 视频里的具体细节仍以字幕为准，字幕没提到就说明没提到；与视频完全无关的问题会简短引导回视频。
 - 面板内的输入按键不会穿透到页面，空格不会再同时触发视频播放/暂停。
-- 遇到 DeepSeek 内容审核拒绝时，会明确说明是内容审核而不是参数错误，并附上 request_id，方便调整问法或更换模型。
+- 遇到内容审核拒绝（Content Exists Risk）时，会明确说明而不是误报为参数错误，并附上 request_id，方便调整问法或更换模型。
 - 设置页可查看/删除本地保存的总结，默认最多 50 条，并按 B 站 / YouTube 分组。
 - 不收集任何遥测数据。
 
@@ -98,7 +98,7 @@
 │         └── chrome.runtime.sendMessage ──► 设置、字幕下载、Whisper    │
 └────────────────────────────────────────────────────────────────────┘
                               │
-                              ├── DeepSeek Chat Completions（流式 SSE）
+                              ├── DeepSeek / 自定义 OpenAI 兼容 Chat Completions（流式 SSE）
                               │
                               └── 本地 Whisper 服务  http://127.0.0.1:8765
                                        ▲
@@ -115,21 +115,22 @@
 | `src/youtube-bridge.js` | YouTube 页面主世界：读取播放器状态、字幕轨与登录限制 |
 | `src/content.js` | 视频页 Shadow DOM 面板、站点路由、总结/问答/展开/转写交互与渲染 |
 | `src/popup.html/js` | 工具栏 action popup：复用快速设置面板 |
-| `src/lib/quick-settings.js` | 快速设置面板：暂停/恢复、Key/模型、详细模式、服务状态与停止、完整设置入口 |
-| `src/background.js` | 消息处理、总结/问答/展开流式调度、总结持久化、native host 拉起 |
-| `src/lib/core.js` | 共享纯逻辑：字幕解析、分块、提示词与消息构造 |
+| `src/lib/quick-settings.js` | 快速设置面板：暂停/恢复、提供方与 Key/模型、详细模式、服务状态与停止、完整设置入口 |
+| `src/background.js` | 消息处理、提供方解析、总结/问答/展开流式调度、总结持久化、native host 拉起 |
+| `src/lib/core.js` | 共享纯逻辑：字幕解析、分块、提示词、提供方配置解析与消息构造 |
 | `src/lib/bili.js` | B 站接口、Wbi 签名、字幕选择与地址规范化 |
 | `src/lib/youtube.js` | YouTube URL、字幕轨选择、json3/VTT/XML 字幕解析 |
-| `src/lib/deepseek.js` | DeepSeek 流式/非流式调用与错误处理 |
+| `src/lib/deepseek.js` | DeepSeek / 自定义兼容接口的流式/非流式调用与提供方错误处理 |
 | `src/lib/transcription.js` | 本地 Whisper 服务客户端 |
-| `src/options.html/js/css` | 设置页：DeepSeek Key、模型、详细模式、Whisper 配置、总结管理 |
+| `src/options.html/js/css` | 设置页：提供方、Key、模型、详细模式、Whisper 配置、总结管理 |
 | `icons/` | 扩展与工具栏图标（16/32/48/128 PNG + SVG 源文件） |
 | `whisper-service/server.py` | 本地转写服务：只监听 127.0.0.1，任务结束清理中间文件；YouTube 用 yt-dlp 取音频 |
 | `whisper-service/setup.ps1` | 一次性准备 Python 环境、依赖与模型 |
 | `whisper-service/start.ps1` | 启动本地服务 |
 | `whisper-service/native-host/` | C# 启动助手源码与编译产物 |
-| `tests/deepseek.test.mjs` | DeepSeek 流式解析回归测试 |
+| `tests/deepseek.test.mjs` | 流式解析、自定义提供方与错误提示回归测试 |
 | `tests/youtube.test.mjs` | YouTube URL、字幕轨与字幕格式解析测试 |
+| `tests/providers.test.mjs` | 提供方配置、可选域名权限与设置页接线测试 |
 
 ---
 
@@ -139,7 +140,7 @@
 
 - Windows 10 / 11（推荐，当前 native host 与脚本按 Windows 编写）
 - Microsoft Edge 111+ 或其他 Chromium 111+ 浏览器
-- DeepSeek API Key（必填，用于总结与问答）
+- DeepSeek API Key，或自定义 OpenAI 兼容服务的 Base URL / Key / 模型名（必填，用于总结与问答）
 
 ### 本地 Whisper（可选）
 
@@ -171,12 +172,14 @@ cd bilibili-video-ai-assistant
 3. 点击「加载解压缩的扩展」，选择仓库根目录（包含 `manifest.json` 的目录）。
 4. 记下扩展 ID。扩展更新后需要重新加载，并刷新已打开的 B 站 / YouTube 页面。
 
-### 3. 配置 DeepSeek
+### 3. 配置模型服务
 
 1. 打开扩展设置页。
-2. 填写 DeepSeek API Key（只保存在本机浏览器扩展存储中）。
-3. 模型默认 `deepseek-flash`；需要更强推理可改为 `deepseek-v4-pro`。
-4. 点击「测试连接」，确认可用。
+2. 选择提供方：
+   - **DeepSeek 官方**：填写 DeepSeek API Key（只保存在本机浏览器扩展存储中），模型默认 `deepseek-flash`；需要更强推理可改为 `deepseek-v4-pro`。
+   - **自定义 / OpenAI 兼容**：填写 Base URL（默认预填 `https://api.apiget.store/v1`）、API Key 和模型名。请求会发往 `<Base URL>/chat/completions`，不会发送 DeepSeek 专属的 `thinking` 参数。
+3. 首次保存或测试自定义提供方时，浏览器会请求该域名的可选权限；扩展不会默认申请所有站点。
+4. 点击「测试连接」，确认当前提供方可用。
 5. 如需更详细的总结，勾选「详细模式」并保存。
 
 ### 4. 配置本地 Whisper（可选）
@@ -303,7 +306,7 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 
 这是一个本地优先的工具，但需要明确数据会去哪里：
 
-- **DeepSeek**：生成总结、详细笔记、问答、展开时，相关字幕文本、总结和问题会发送到 DeepSeek 官方接口。请自行确认内容是否适合发送给第三方模型。
+- **模型提供方**：生成总结、详细笔记、问答、展开时，相关字幕文本、总结和问题会发送到当前选择的提供方（DeepSeek 官方或你填写的自定义 Base URL）。请自行确认内容是否适合发送给第三方模型。
 - **API Key**：只保存在本机浏览器的扩展存储 `chrome.storage.local` 中，不写入代码，也不会上传到本项目。
 - **本地 Whisper**：音频下载、解码、识别全部在本机完成。音频与中间文件在任务结束后立即删除，服务端不保留转写结果。
 - **YouTube Cookie**：扩展不申请 `cookies` 权限，也不读取浏览器 Cookie。YouTube 字幕请求使用 `credentials: 'omit'`；无字幕时由本地 `yt-dlp` 直接访问公开视频，不传入浏览器 Cookie。
@@ -320,7 +323,7 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 - **YouTube 字幕**：只读取公开视频已有的字幕轨；没有字幕时需要本地 `yt-dlp`，且受 YouTube 反爬策略影响。需要登录、年龄验证或会员权限的视频明确不支持。
 - **字幕质量**：字幕可能来自自动识别，存在错字、重复、标点缺失；模型总结也可能有误差。
 - **长视频截断**：字幕文本超过约 12 万字会截断；长视频总结最多取 8 个分段。
-- **内容审核**：涉及敏感内容的视频，DeepSeek 可能拒绝生成或返回不完整结果。
+- **内容审核**：涉及敏感内容的视频，当前选择的模型服务可能拒绝生成或返回不完整结果。
 - **平台依赖**：Windows 脚本、Edge native host、CUDA 环境均按当前开发环境编写；Chrome 与纯 CPU 环境需要额外调整。
 - **模型不随仓库分发**：仓库不包含 Whisper 模型权重、Python 环境或任何密钥。
 - **LLM 幻觉**：总结提示词要求只依据字幕作答，追问允许补充模型知识但必须标注来源；仍建议对关键结论自行核对原文。
@@ -343,13 +346,14 @@ HKCU\Software\Google\Chrome\NativeMessagingHosts\com.vsa.whisper_launcher
 - YouTube 可能要求登录、年龄验证或会员权限；本扩展不读取 Cookie，这类视频会明确失败。
 - 如果提示 `yt-dlp 获取音频失败`，把服务窗口里的 stderr 最后一行发出来排查；YouTube 反爬策略会随时间变化，升级 `yt-dlp` 通常能解决。
 
-### DeepSeek 报错
+### 模型服务报错
 
-- `401`：API Key 无效，重新填写。
+- `401`：当前提供方的 API Key 无效，重新填写。
 - `402`：账户余额不足。
 - `429`：请求过于频繁，稍后再试。
-- `503`：DeepSeek 服务繁忙，稍后重试。
-- 若提示「没有收到正文」，确认模型名称填写正确。
+- `503`：提供方服务繁忙，稍后重试。
+- 若提示「没有收到正文」，确认模型名称和自定义 Base URL 填写正确。
+- 自定义提供方提示未授权域名：在扩展弹窗或设置页重新保存，允许该域名权限；扩展不会默认申请所有站点。
 
 ### 本地服务起不来
 
@@ -398,11 +402,12 @@ bilibili-video-ai-assistant/
 │       ├── core.js               分块、提示词、消息构造
 │       ├── bili.js               B 站接口与 Wbi 签名
 │       ├── youtube.js            YouTube URL、字幕轨与字幕解析
-│       ├── deepseek.js           DeepSeek 调用封装
+│       ├── deepseek.js           模型调用封装（DeepSeek / 自定义兼容）
 │       ├── quick-settings.js     快速设置面板（popup 与页内浮层共用）
 │       └── transcription.js      本地 Whisper 客户端
 ├── tests/
-│   ├── deepseek.test.mjs         DeepSeek 流式解析测试
+│   ├── deepseek.test.mjs         流式解析与自定义提供方测试
+│   ├── providers.test.mjs        提供方配置与域名权限测试
 │   ├── youtube.test.mjs          YouTube 适配测试
 │   └── youtube-bridge.test.mjs   YouTube 页面桥接测试
 └── whisper-service/
@@ -432,6 +437,7 @@ node tests/youtube-bridge.test.mjs
 node tests/quick-settings.test.mjs
 node tests/keyboard-isolation.test.mjs
 node tests/qa-policy.test.mjs
+node tests/providers.test.mjs
 ```
 
 语法检查（示例）：
@@ -451,6 +457,13 @@ node --check src/options.js
 ---
 
 ## 更新记录
+
+### 1.5.0
+
+- 新增「自定义 / OpenAI 兼容」提供方：可填写 Base URL（默认 `https://api.apiget.store/v1`）、API Key 与模型名，请求发往 `<Base URL>/chat/completions`。
+- DeepSeek 官方与自定义提供方可在设置页、快速设置和工具栏弹窗中切换，测试连接按当前提供方执行。
+- 自定义请求不发送 DeepSeek 专属的 `thinking` 参数，流式与非流式都兼容；错误提示按提供方区分。
+- 自定义域名使用 optional host permissions，只在保存或测试时申请对应 origin，不默认申请所有站点；密钥仍只存 `chrome.storage.local`。
 
 ### 1.4.1
 

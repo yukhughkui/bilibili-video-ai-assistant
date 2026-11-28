@@ -106,6 +106,41 @@ var VSA_CORE = (function () {
     '问题', '提到', '作者', 'up主', 'UP主'
   ];
 
+  var DEFAULT_CUSTOM_BASE_URL = 'https://api.apiget.store/v1';
+
+  function providerLabel(provider) {
+    return provider === 'custom' ? '自定义模型服务' : 'DeepSeek';
+  }
+
+  function normalizeBaseUrl(value) {
+    var text = String(value || '').trim();
+    return text ? text.replace(/\/+$/, '') : '';
+  }
+
+  /**
+   * 把统一设置解析成当前使用的提供方配置。
+   * DeepSeek 固定请求官方地址；自定义提供方使用用户填写的 Base URL。
+   */
+  function resolveProviderSettings(settings) {
+    var source = settings && typeof settings === 'object' ? settings : {};
+    if (source.provider === 'custom') {
+      return {
+        provider: 'custom',
+        label: providerLabel('custom'),
+        apiKey: String(source.customApiKey || '').trim(),
+        model: String(source.customModel || '').trim(),
+        baseUrl: normalizeBaseUrl(source.customBaseUrl) || DEFAULT_CUSTOM_BASE_URL
+      };
+    }
+    return {
+      provider: 'deepseek',
+      label: providerLabel('deepseek'),
+      apiKey: String(source.deepseekApiKey || '').trim(),
+      model: String(source.model || '').trim() || 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com'
+    };
+  }
+
   function normalizeCues(body) {
     var list = body && Array.isArray(body.body) ? body.body : [];
     var out = [];
@@ -448,6 +483,10 @@ var VSA_CORE = (function () {
 
   return {
     DEFAULT_MODEL: 'deepseek-flash',
+    DEFAULT_CUSTOM_BASE_URL: DEFAULT_CUSTOM_BASE_URL,
+    providerLabel: providerLabel,
+    normalizeBaseUrl: normalizeBaseUrl,
+    resolveProviderSettings: resolveProviderSettings,
     normalizeCues: normalizeCues,
     formatTime: formatTime,
     parseTimeLabel: parseTimeLabel,

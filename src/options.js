@@ -3,6 +3,13 @@
   'use strict';
 
   const els = {
+    provider: document.getElementById('provider'),
+    deepseekFields: document.getElementById('deepseek-fields'),
+    customFields: document.getElementById('custom-fields'),
+    customBaseUrl: document.getElementById('custom-base-url'),
+    customApiKey: document.getElementById('custom-api-key'),
+    toggleCustomKey: document.getElementById('toggle-custom-key'),
+    customModel: document.getElementById('custom-model'),
     apiKey: document.getElementById('api-key'),
     toggleKey: document.getElementById('toggle-key'),
     model: document.getElementById('model'),
@@ -33,6 +40,7 @@
   };
 
   let serviceRunning = false;
+  const DEFAULT_CUSTOM_BASE = 'https://api.apiget.store/v1';
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,10 +87,61 @@
       ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
   }
 
+  function originPattern(baseUrl) {
+    try {
+      const url = new URL(String(baseUrl || '').trim());
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+      return url.origin + '/*';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function requestOriginPermission(pattern) {
+    return new Promise((resolve) => {
+      try {
+        chrome.permissions.request({ origins: [pattern] }, (granted) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message || '无法请求域名权限' });
+            return;
+          }
+          resolve(granted ? { ok: true } : { ok: false, error: '未授权该域名，无法请求自定义服务。' });
+        });
+      } catch (e) {
+        resolve({ ok: false, error: (e && e.message) || '无法请求域名权限' });
+      }
+    });
+  }
+
+  function ensureOriginPermission(baseUrl) {
+    const pattern = originPattern(baseUrl);
+    if (!pattern) return Promise.resolve({ ok: false, error: 'Base URL 需为 http(s) 地址。' });
+    return requestOriginPermission(pattern);
+  }
+
+  function updateProviderUI() {
+    const isCustom = els.provider.value === 'custom';
+    els.deepseekFields.hidden = !isCustom;
+    els.customFields.hidden = isCustom;
+  }
+
+  function validateCustom(settings) {
+    if (!originPattern(settings.customBaseUrl)) {
+      return 'Base URL 需为 http(s) 地址，例如 ' + DEFAULT_CUSTOM_BASE + '。';
+    }
+    if (!settings.customApiKey) return '请填写自定义服务的 API Key。';
+    if (!settings.customModel) return '请填写自定义服务的模型名。';
+    return '';
+  }
+
   function currentSettings() {
     return {
+      provider: els.provider.value === 'custom' ? 'custom' : 'deepseek',
       deepseekApiKey: els.apiKey.value.trim(),
       model: els.model.value.trim() || 'deepseek-flash',
+      customBaseUrl: els.customBaseUrl.value.trim() || DEFAULT_CUSTOM_BASE,
+      customApiKey: els.customApiKey.value.trim(),
+      customModel: els.customModel.value.trim(),
       detailedMode: Boolean(els.detailedMode.checked),
       transcription: {
         serviceUrl: els.serviceUrl.value.trim() || 'http://127.0.0.1:8765'
@@ -97,10 +156,15 @@
       return;
     }
     const settings = result.settings || {};
+    els.provider.value = settings.provider === 'custom' ? 'custom' : 'deepseek';
     els.apiKey.value = settings.deepseekApiKey || '';
     els.model.value = settings.model || 'deepseek-flash';
+    els.customBaseUrl.value = settings.customBaseUrl || DEFAULT_CUSTOM_BASE;
+    els.customApiKey.value = settings.customApiKey || '';
+    els.customModel.value = settings.customModel || '';
     els.detailedMode.checked = settings.detailedMode === true;
     els.serviceUrl.value = (settings.transcription && settings.transcription.serviceUrl) || 'http://127.0.0.1:8765';
+    updateProviderUI();
   }
 
   async function saveSettings() {
@@ -114,6 +178,18 @@
     if (!serviceUrl || serviceUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(serviceUrl.hostname)) {
       setStatus(els.saveStatus, '本地服务地址需为 http://127.0.0.1:端口 或 http://localhost:端口。', 'err');
       return;
+    }
+    if (settings.provider === 'custom') {
+      const invalid = validateCustom(settings);
+      if (invalid) {
+        setStatus(els.saveStatus, invalid, 'err');
+        return;
+      }
+      const permission = await ensureOriginPermission(settings.customBaseUrl);
+      if (!permission.ok) {
+        setStatus(els.saveStatus, permission.error, 'err');
+        return;
+      }
     }
 
     els.save.disabled = true;
@@ -130,26 +206,48 @@
     }
   }
 
+  els.provider.addEventListener('change', updateProviderUI);
+
   els.toggleKey.addEventListener('click', () => {
     const showing = els.apiKey.type === 'text';
     els.apiKey.type = showing ? 'password' : 'text';
     els.toggleKey.textContent = showing ? '显示' : '隐藏';
   });
 
+  els.toggleCustomKey.addEventListener('click', () => {
+    const showing = els.customApiKey.type === 'text';
+    els.customApiKey.type = showing ? 'password' : 'text';
+    els.toggleCustomKey.textContent = showing ? '显示' : '隐藏';
+  });
+
   els.save.addEventListener('click', saveSettings);
 
   els.test.addEventListener('click', async () => {
     const settings = currentSettings();
-    if (!settings.deepseekApiKey) {
+    const isCustom = settings.provider === 'custom';
+    if (isCustom) {
+      const invalid = validateCustom(settings);
+      if (invalid) {
+        setStatus(els.saveStatus, invalid, 'err');
+        return;
+      }
+      const permission = await ensureOriginPermission(settings.customBaseUrl);
+      if (!permission.ok) {
+        setStatus(els.saveStatus, permission.error, 'err');
+        return;
+      }
+    } else if (!settings.deepseekApiKey) {
       setStatus(els.saveStatus, '先填写 DeepSeek API Key 再测试。', 'err');
       return;
     }
     els.test.disabled = true;
-    setStatus(els.saveStatus, '正在连接 DeepSeek…');
+    setStatus(els.saveStatus, '正在连接' + (isCustom ? '自定义模型服务' : 'DeepSeek') + '…');
     const result = await sendMessage({
       type: 'TEST_DEEPSEEK',
-      apiKey: settings.deepseekApiKey,
-      model: settings.model
+      provider: settings.provider,
+      apiKey: isCustom ? settings.customApiKey : settings.deepseekApiKey,
+      model: isCustom ? settings.customModel : settings.model,
+      baseUrl: isCustom ? settings.customBaseUrl : ''
     });
     els.test.disabled = false;
     if (result && result.ok) {

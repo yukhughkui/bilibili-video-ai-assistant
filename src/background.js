@@ -21,8 +21,12 @@ const QA_CORPUS_LIMIT = 30000;
 const QA_CHUNK_SIZE = 10000;
 
 const DEFAULT_SETTINGS = {
+  provider: 'deepseek',
   deepseekApiKey: '',
   model: 'deepseek-flash',
+  customBaseUrl: CORE.DEFAULT_CUSTOM_BASE_URL,
+  customApiKey: '',
+  customModel: '',
   detailedMode: false,
   paused: false,
   transcription: {
@@ -40,8 +44,14 @@ function mergeSettings(raw) {
     ? source.transcription
     : {};
   return {
+    provider: source.provider === 'custom' ? 'custom' : 'deepseek',
     deepseekApiKey: typeof source.deepseekApiKey === 'string' ? source.deepseekApiKey.trim() : '',
     model: typeof source.model === 'string' && source.model.trim() ? source.model.trim() : DEFAULT_SETTINGS.model,
+    customBaseUrl: typeof source.customBaseUrl === 'string' && source.customBaseUrl.trim()
+      ? source.customBaseUrl.trim().replace(/\/+$/, '')
+      : DEFAULT_SETTINGS.customBaseUrl,
+    customApiKey: typeof source.customApiKey === 'string' ? source.customApiKey.trim() : '',
+    customModel: typeof source.customModel === 'string' ? source.customModel.trim() : '',
     detailedMode: source.detailedMode === true,
     paused: source.paused === true,
     transcription: {
@@ -313,10 +323,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case 'GET_PUBLIC_SETTINGS': {
         const settings = await getSettings();
+        const ai = CORE.resolveProviderSettings(settings);
         return {
           ok: true,
-          hasKey: Boolean(settings.deepseekApiKey),
-          model: settings.model,
+          provider: ai.provider,
+          label: ai.label,
+          hasKey: Boolean(ai.apiKey),
+          model: ai.model,
+          customBaseUrl: settings.customBaseUrl,
           detailedMode: settings.detailedMode,
           paused: settings.paused,
           serviceUrl: settings.transcription.serviceUrl
@@ -331,16 +345,57 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case 'TEST_DEEPSEEK': {
         const settings = await getSettings();
-        const apiKey = (message.apiKey || settings.deepseekApiKey || '').trim();
-        const model = (message.model || settings.model || DEFAULT_SETTINGS.model).trim();
+        const provider = message.provider === 'custom'
+          ? 'custom'
+          : (message.provider === 'deepseek' ? 'deepseek' : settings.provider);
+        const ai = CORE.resolveProviderSettings({
+          ...settings,
+          provider,
+          deepseekApiKey: provider === 'deepseek' && typeof message.apiKey === 'string'
+            ? message.apiKey
+            : settings.deepseekApiKey,
+          model: provider === 'deepseek' && typeof message.model === 'string'
+            ? message.model
+            : settings.model,
+          customApiKey: provider === 'custom' && typeof message.apiKey === 'string'
+            ? message.apiKey
+            : settings.customApiKey,
+          customModel: provider === 'custom' && typeof message.model === 'string'
+            ? message.model
+            : settings.customModel,
+          customBaseUrl: provider === 'custom' && typeof message.baseUrl === 'string'
+            ? message.baseUrl
+            : settings.customBaseUrl
+        });
         const reply = await completeChat({
-          apiKey,
-          model,
+          apiKey: ai.apiKey,
+          model: ai.model,
+          baseUrl: ai.baseUrl,
+          provider: ai.provider,
           messages: [{ role: 'user', content: '请只回复：连接正常' }],
           temperature: 0,
           maxTokens: 16
         }, { timeoutMs: 30000 });
-        return { ok: true, reply };
+        return { ok: true, reply, provider: ai.provider };
+      }
+
+      case 'REQUEST_ORIGIN_PERMISSION': {
+        const pattern = String(message.pattern || '').trim();
+        if (!/^https?:\/\/[^\s/]+\/\*$/.test(pattern)) {
+          return { ok: false, error: '域名权限格式不正确。' };
+        }
+        try {
+          const granted = await chrome.permissions.request({ origins: [pattern] });
+          return granted
+            ? { ok: true, granted: true }
+            : { ok: false, granted: false, error: '未授权该域名，无法请求自定义服务。' };
+        } catch (err) {
+          return {
+            ok: false,
+            code: 'PERMISSION_FAILED',
+            error: (err && err.message) || '无法请求域名权限，请在扩展弹窗或设置页重试。'
+          };
+        }
       }
 
       case 'FETCH_SUBTITLE':
@@ -457,6 +512,7 @@ async function runSummary(port, payload, settings, signal) {
   const text = String(payload.text || '');
   const detailed = Boolean(payload.detailed);
   if (!text) throw new Error('没有可用于总结的字幕文本。');
+  const ai = CORE.resolveProviderSettings(settings);
 
   let chunks = [text];
   if (text.length > SUMMARY_CHUNK_THRESHOLD) {
@@ -467,8 +523,10 @@ async function runSummary(port, payload, settings, signal) {
     safePost(port, { type: 'stage', stage: 'summary' });
     if (detailed) {
       await streamChat({
-        apiKey: settings.deepseekApiKey,
-        model: settings.model,
+        apiKey: ai.apiKey,
+        model: ai.model,
+        baseUrl: ai.baseUrl,
+        provider: ai.provider,
         messages: CORE.buildDetailedSummaryMessages({ title, text: chunks[0] }),
         temperature: 0.3,
         maxTokens: 3200,
@@ -478,8 +536,10 @@ async function runSummary(port, payload, settings, signal) {
       return;
     }
     await streamChat({
-      apiKey: settings.deepseekApiKey,
-      model: settings.model,
+      apiKey: ai.apiKey,
+      model: ai.model,
+      baseUrl: ai.baseUrl,
+      provider: ai.provider,
       messages: CORE.buildSummaryMessages({ title, text: chunks[0] }),
       temperature: 0.3,
       signal,
@@ -494,8 +554,10 @@ async function runSummary(port, payload, settings, signal) {
     const notes = await mapLimit(chunks, 2, async (chunk, index) => {
       if (signal.aborted) throw new Error('已取消');
       const note = await completeChat({
-        apiKey: settings.deepseekApiKey,
-        model: settings.model,
+        apiKey: ai.apiKey,
+        model: ai.model,
+        baseUrl: ai.baseUrl,
+        provider: ai.provider,
         messages: CORE.buildChunkSummaryMessages({
           title,
           index: index + 1,
@@ -512,8 +574,10 @@ async function runSummary(port, payload, settings, signal) {
 
     safePost(port, { type: 'stage', stage: 'merge' });
     await streamChat({
-      apiKey: settings.deepseekApiKey,
-      model: settings.model,
+      apiKey: ai.apiKey,
+      model: ai.model,
+      baseUrl: ai.baseUrl,
+      provider: ai.provider,
       messages: CORE.buildMergeMessages({ title, notes }),
       temperature: 0.2,
       signal,
@@ -528,8 +592,10 @@ async function runSummary(port, payload, settings, signal) {
   const sections = await mapLimit(chunks, 2, async (chunk, index) => {
     if (signal.aborted) throw new Error('已取消');
     const note = await completeChat({
-      apiKey: settings.deepseekApiKey,
-      model: settings.model,
+      apiKey: ai.apiKey,
+      model: ai.model,
+      baseUrl: ai.baseUrl,
+      provider: ai.provider,
       messages: CORE.buildDetailedChunkMessages({
         title,
         index: index + 1,
@@ -551,8 +617,10 @@ async function runSummary(port, payload, settings, signal) {
   let overview = '';
   try {
     overview = await completeChat({
-      apiKey: settings.deepseekApiKey,
-      model: settings.model,
+      apiKey: ai.apiKey,
+      model: ai.model,
+      baseUrl: ai.baseUrl,
+      provider: ai.provider,
       messages: CORE.buildDetailedOverviewMessages({
         title,
         notes: sections.map((section) => section.note || '（本段无有效内容）')
@@ -579,6 +647,7 @@ async function runQa(port, payload, settings, signal) {
   const question = String(payload.question || '').trim();
   if (!question) throw new Error('问题不能为空。');
   const text = String(payload.text || '');
+  const ai = CORE.resolveProviderSettings(settings);
 
   let corpus = '';
   if (text) {
@@ -592,8 +661,10 @@ async function runQa(port, payload, settings, signal) {
 
   safePost(port, { type: 'stage', stage: 'answering' });
   await streamChat({
-    apiKey: settings.deepseekApiKey,
-    model: settings.model,
+    apiKey: ai.apiKey,
+    model: ai.model,
+    baseUrl: ai.baseUrl,
+    provider: ai.provider,
     messages: CORE.buildQaMessages({
       title: payload.title || '未命名视频',
       summary: payload.summary || '',
@@ -611,11 +682,14 @@ async function runExpand(port, payload, settings, signal) {
   const question = String(payload.question || '').trim();
   if (!question) throw new Error('问题不能为空。');
   const windowText = String(payload.windowText || '').slice(0, 16000);
+  const ai = CORE.resolveProviderSettings(settings);
 
   safePost(port, { type: 'stage', stage: 'answering' });
   await streamChat({
-    apiKey: settings.deepseekApiKey,
-    model: settings.model,
+    apiKey: ai.apiKey,
+    model: ai.model,
+    baseUrl: ai.baseUrl,
+    provider: ai.provider,
     messages: CORE.buildExpandMessages({
       title: payload.title || '未命名视频',
       summary: String(payload.summary || '').slice(0, 8000),
@@ -652,11 +726,12 @@ chrome.runtime.onConnect.addListener((port) => {
 
     try {
       const settings = await getSettings();
-      if (!settings.deepseekApiKey) {
+      const ai = CORE.resolveProviderSettings(settings);
+      if (!ai.apiKey) {
         safePost(port, {
           type: 'error',
           code: 'NO_KEY',
-          message: '还没有配置 DeepSeek API Key，请打开扩展设置填写。'
+          message: `还没有配置${ai.label} API Key，请打开扩展设置填写。`
         });
         return;
       }

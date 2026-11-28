@@ -18,23 +18,56 @@
 
     <section class="card">
       <div class="card-head">
-        <h2>DeepSeek API</h2>
+        <h2>模型服务</h2>
         <span class="tag">必填</span>
       </div>
-      <p class="desc">API Key 只保存在本机浏览器的扩展存储里，仅用于请求 DeepSeek 官方接口，不会写进代码。生成总结或回答问题时，相关字幕文本会发送给 DeepSeek；音频转写全程在本机完成，不会上传。</p>
+      <p class="desc">API Key 只保存在本机浏览器的扩展存储里，不会写进代码。生成总结或回答问题时，相关字幕文本会发送给所选提供方；音频转写全程在本机完成，不会上传。</p>
       <label class="field">
-        <span>API Key</span>
-        <div class="inline">
-          <input id="api-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
-          <button type="button" id="toggle-key" class="btn ghost">显示</button>
-        </div>
-        <em>获取地址：<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">platform.deepseek.com</a></em>
+        <span>提供方</span>
+        <select id="provider">
+          <option value="deepseek">DeepSeek 官方</option>
+          <option value="custom">自定义 / OpenAI 兼容</option>
+        </select>
+        <em>自定义适合中转站或任意 OpenAI 兼容接口，请求会发往 Base URL + /chat/completions。</em>
       </label>
-      <label class="field">
-        <span>模型</span>
-        <input id="model" type="text" placeholder="deepseek-flash" autocomplete="off" spellcheck="false">
-        <em>默认 deepseek-flash（当前为 DeepSeek-V4.1-Flash-1017）；需要更强推理可改为 deepseek-v4-pro。旧的 deepseek-chat / deepseek-reasoner 已于 2026-07-24 停用。</em>
-      </label>
+
+      <div id="deepseek-fields">
+        <label class="field">
+          <span>DeepSeek API Key</span>
+          <div class="inline">
+            <input id="api-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+            <button type="button" id="toggle-key" class="btn ghost">显示</button>
+          </div>
+          <em>获取地址：<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">platform.deepseek.com</a></em>
+        </label>
+        <label class="field">
+          <span>模型</span>
+          <input id="model" type="text" placeholder="deepseek-flash" autocomplete="off" spellcheck="false">
+          <em>默认 deepseek-flash（当前为 DeepSeek-V4.1-Flash-1017）；需要更强推理可改为 deepseek-v4-pro。旧的 deepseek-chat / deepseek-reasoner 已于 2026-07-24 停用。</em>
+        </label>
+      </div>
+
+      <div id="custom-fields" hidden>
+        <label class="field">
+          <span>Base URL</span>
+          <input id="custom-base-url" type="text" placeholder="https://api.apiget.store/v1" autocomplete="off" spellcheck="false">
+          <em>不要包含 /chat/completions；保存或测试时会申请该域名的可选权限。</em>
+        </label>
+        <label class="field">
+          <span>自定义 API Key</span>
+          <div class="inline">
+            <input id="custom-api-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+            <button type="button" id="toggle-custom-key" class="btn ghost">显示</button>
+          </div>
+          <em>只保存在本机扩展存储，不会上传到 DeepSeek 或写进代码。</em>
+        </label>
+        <label class="field">
+          <span>自定义模型名</span>
+          <input id="custom-model" type="text" placeholder="例如 gpt-4o-mini" autocomplete="off" spellcheck="false">
+          <em>填写中转站或兼容服务实际支持的模型名。</em>
+        </label>
+      </div>
+
       <div class="config-box">
         <label class="check">
           <input id="detailed-mode" type="checkbox">

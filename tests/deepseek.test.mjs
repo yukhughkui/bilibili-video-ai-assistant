@@ -199,4 +199,75 @@ await assert.rejects(
 );
 pass('普通 400 仍提示检查参数与模型名');
 
+// 13. 自定义 / OpenAI 兼容提供方：请求发往 Base URL，且不发送 DeepSeek 专属 thinking
+globalThis.__nextResponse = sse([
+  'data: {"choices":[{"delta":{"content":"自定义回复"},"finish_reason":"stop"}]}\n\n',
+  'data: [DONE]\n\n'
+]);
+out = '';
+await streamChat({
+  ...base,
+  apiKey: 'custom-key',
+  model: 'gpt-4o-mini',
+  baseUrl: 'https://api.apiget.store/v1',
+  provider: 'custom',
+  onDelta: (text) => { out += text; }
+});
+assert.equal(out, '自定义回复');
+assert.equal(lastRequest.url, 'https://api.apiget.store/v1/chat/completions');
+const customBody = JSON.parse(lastRequest.opts.body);
+assert.equal(customBody.thinking, undefined);
+assert.equal(customBody.model, 'gpt-4o-mini');
+pass('自定义提供方使用 Base URL 且不发送 thinking 参数');
+
+// 14. Base URL 末尾斜杠会被规范化
+globalThis.__nextResponse = json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
+await completeChat({
+  ...base,
+  apiKey: 'custom-key',
+  model: 'gpt-4o-mini',
+  baseUrl: 'https://api.apiget.store/v1///',
+  provider: 'custom'
+});
+assert.equal(lastRequest.url, 'https://api.apiget.store/v1/chat/completions');
+pass('自定义 Base URL 末尾斜杠被规范化');
+
+// 15. 自定义提供方错误提示带提供方名称
+globalThis.__nextResponse = json({ error: { message: 'Incorrect API key provided' } }, 401);
+await assert.rejects(
+  () => streamChat({
+    ...base,
+    apiKey: 'custom-key',
+    model: 'gpt-4o-mini',
+    baseUrl: 'https://api.apiget.store/v1',
+    provider: 'custom',
+    onDelta: () => {}
+  }),
+  (err) => {
+    assert.equal(err.code, 'BAD_KEY');
+    assert.match(err.message, /自定义模型服务/);
+    assert.doesNotMatch(err.message, /^DeepSeek/);
+    return true;
+  }
+);
+pass('自定义提供方错误提示按提供方区分');
+
+// 16. 自定义提供方缺少 Base URL 时直接报配置错误
+await assert.rejects(
+  () => streamChat({
+    ...base,
+    apiKey: 'custom-key',
+    model: 'gpt-4o-mini',
+    baseUrl: '',
+    provider: 'custom',
+    onDelta: () => {}
+  }),
+  (err) => {
+    assert.equal(err.code, 'BAD_BASE_URL');
+    assert.match(err.message, /Base URL/);
+    return true;
+  }
+);
+pass('自定义提供方缺少 Base URL 时给出明确错误');
+
 console.log(`ALL ${passed} TESTS PASSED`);

@@ -57,6 +57,16 @@ input[type="text"], input[type="password"] {
   color: var(--text); font-size: 13px; font-family: inherit; outline: none;
   transition: border-color 0.15s ease;
 }
+select {
+  width: 100%; padding: 9px 11px;
+  background: #0e1015; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 9px;
+  color: var(--text); font-size: 13px; font-family: inherit; outline: none;
+  transition: border-color 0.15s ease; cursor: pointer;
+}
+select:focus { border-color: rgba(47, 107, 255, 0.65); }
+@media (prefers-color-scheme: dark) {
+  select option { background: #171a20; color: var(--text); }
+}
 input:focus { border-color: rgba(47, 107, 255, 0.65); }
 input::placeholder { color: #5c6675; }
 .inline { display: flex; gap: 8px; }
