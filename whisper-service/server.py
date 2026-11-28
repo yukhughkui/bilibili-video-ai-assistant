@@ -13,6 +13,7 @@
   GET  /health          服务与模型信息
   POST /jobs            { audio_url | page_url, referer, title } -> { job_id }
   GET  /jobs/<job_id>   任务状态与最终文本
+  POST /shutdown        仅本机/扩展来源，停止服务；有任务时返回 409
 """
 
 import argparse
@@ -33,7 +34,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 HOME = os.environ.get("WHISPER_HOME") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "runtime"
@@ -377,6 +378,25 @@ def validate_page_url(url):
     if not re.match(r"^[0-9A-Za-z_-]{6,}$", video_id):
         raise ValueError("YouTube 视频 ID 无效")
     return "https://www.youtube.com/watch?v=" + video_id
+
+
+def is_loopback_client(handler):
+    """只允许本机进程/扩展调用敏感接口。"""
+    host = (handler.client_address or ("",))[0]
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host in ("localhost", "::1")
+
+
+def is_extension_origin(handler):
+    """允许无 Origin 的本机调用，以及 Chromium/Firefox 扩展来源。"""
+    origin = (handler.headers.get("Origin") or "").strip().lower()
+    if not origin:
+        return True
+    return (origin.startswith("chrome-extension://")
+            or origin.startswith("extension://")
+            or origin.startswith("moz-extension://"))
 
 
 def ytdlp_command():
@@ -942,6 +962,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+
+        if path == "/shutdown":
+            if not is_loopback_client(self):
+                self.send_json(403, {"ok": False, "code": "FORBIDDEN", "error": "只允许本机停止服务"})
+                return
+            if not is_extension_origin(self):
+                self.send_json(403, {"ok": False, "code": "FORBIDDEN", "error": "请求来源不是扩展"})
+                return
+            with ACTIVE_LOCK:
+                if _exiting:
+                    self.send_json(200, {"ok": True, "already": True})
+                    return
+                active = _active_jobs
+                queued = QUEUE.qsize()
+            if active > 0 or queued > 0:
+                self.send_json(409, {
+                    "ok": False,
+                    "code": "BUSY",
+                    "error": "有转写任务正在进行，任务结束后再停止服务",
+                    "active_jobs": active,
+                    "queue": queued
+                })
+                return
+            request_shutdown("收到停止请求，本地 Whisper 服务退出。")
+            self.send_json(200, {"ok": True})
+            return
+
         if path not in ("/jobs", "/config"):
             self.send_json(404, {"error": "not found"})
             return

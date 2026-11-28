@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "视频 AI 助手（B站 / YouTube）",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "自动读取 B 站 / YouTube 视频字幕，用 DeepSeek 生成总结，并可基于视频内容提问；无字幕时可用本地 Whisper 转写。",
   "minimum_chrome_version": "111",
   "permissions": ["storage", "nativeMessaging"],

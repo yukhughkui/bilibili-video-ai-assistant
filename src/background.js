@@ -4,6 +4,7 @@ import {
   checkService,
   startTranscription,
   pollTranscription,
+  stopService,
   getServiceConfig,
   setServiceConfig,
   getServiceStats
@@ -372,6 +373,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'WHISPER_POLL': {
         const settings = await getSettings();
         return { ok: true, job: await pollTranscription(settings, message.jobId) };
+      }
+
+      case 'WHISPER_STOP': {
+        const settings = await getSettings();
+        return { ok: true, ...(await stopService(settings)) };
       }
 
       case 'WHISPER_CONFIG_GET': {

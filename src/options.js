@@ -16,6 +16,8 @@
     serviceInfo: document.getElementById('service-info'),
     launchService: document.getElementById('launch-service'),
     launchStatus: document.getElementById('launch-status'),
+    stopService: document.getElementById('stop-service'),
+    stopStatus: document.getElementById('stop-status'),
     speedMode: document.getElementById('speed-mode'),
     batchSize: document.getElementById('batch-size'),
     keepAlive: document.getElementById('keep-alive'),
@@ -29,6 +31,21 @@
     summaryList: document.getElementById('summary-list'),
     clearSummaries: document.getElementById('clear-summaries')
   };
+
+  let serviceRunning = false;
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function setServiceRunning(running, hint) {
+    serviceRunning = Boolean(running);
+    els.stopService.disabled = !serviceRunning;
+    els.stopService.title = serviceRunning
+      ? '停止本地 Whisper 服务（任务进行中会拒绝）'
+      : '先检测或启动本地服务，确认运行后可停止';
+    if (hint) setStatus(els.stopStatus, hint, serviceRunning ? '' : 'err');
+  }
 
   function sendMessage(message) {
     return new Promise((resolve) => {
@@ -288,6 +305,8 @@
       setStatus(els.launchStatus, result.already ? '服务已在运行' : '服务已启动', 'ok');
       const health = await sendMessage({ type: 'WHISPER_HEALTH' });
       if (health && health.ok && health.health) {
+        setServiceRunning(true, '服务运行中，可停止');
+        setStatus(els.serviceStatus, '服务运行中', 'ok');
         renderServiceInfo(health.health);
         loadServiceConfig(true);
       }
@@ -310,6 +329,51 @@
       'err'
     );
   });
+
+  els.stopService.addEventListener('click', async () => {
+    if (!serviceRunning) return;
+    els.stopService.disabled = true;
+    els.launchService.disabled = true;
+    setStatus(els.stopStatus, '正在停止本地服务…');
+
+    const result = await sendMessage({ type: 'WHISPER_STOP' });
+    els.launchService.disabled = false;
+
+    if (result && result.ok) {
+      setServiceRunning(false, '已发送停止请求，正在确认…');
+      for (let i = 0; i < 5; i += 1) {
+        await sleep(350);
+        const health = await sendMessage({ type: 'WHISPER_HEALTH' });
+        if (!health || !health.ok) {
+          els.serviceInfo.hidden = true;
+          els.serviceInfo.innerHTML = '';
+          setStatus(els.serviceStatus, '服务未运行');
+          setServiceRunning(false, '服务已停止');
+          return;
+        }
+      }
+      setServiceRunning(true, '停止请求已发送，但服务仍在运行，请查看服务窗口');
+      return;
+    }
+
+    if (result && result.code === 'BUSY') {
+      setServiceRunning(true, (result && result.error) || '有转写任务正在进行，暂不能停止');
+      return;
+    }
+
+    if (result && result.code === 'SERVICE_DOWN') {
+      els.serviceInfo.hidden = true;
+      els.serviceInfo.innerHTML = '';
+      setStatus(els.serviceStatus, '服务未运行');
+      setServiceRunning(false, '服务已停止或无法连接');
+      return;
+    }
+
+    setServiceRunning(true, (result && result.error) || '停止失败，请查看服务窗口');
+  });
+
+  setStatus(els.stopStatus, '未检测服务状态');
+  setServiceRunning(false);
 
   els.loadStats.addEventListener('click', async () => {
     els.loadStats.disabled = true;
@@ -352,6 +416,21 @@
     });
   }
 
+  async function detectService() {
+    const result = await sendMessage({ type: 'WHISPER_HEALTH' });
+    if (result && result.ok && result.health) {
+      setStatus(els.serviceStatus, '服务运行中', 'ok');
+      setServiceRunning(true, '服务运行中，可停止');
+      renderServiceInfo(result.health);
+      loadServiceConfig(true);
+      return;
+    }
+    els.serviceInfo.hidden = true;
+    els.serviceInfo.innerHTML = '';
+    setStatus(els.serviceStatus, '服务未运行');
+    setServiceRunning(false, '服务未运行');
+  }
+
   els.checkService.addEventListener('click', async () => {
     els.checkService.disabled = true;
     els.serviceInfo.hidden = true;
@@ -365,12 +444,14 @@
     els.checkService.disabled = false;
     if (result && result.ok && result.health) {
       setStatus(els.serviceStatus, '服务运行中', 'ok');
+      setServiceRunning(true, '服务运行中，可停止');
       renderServiceInfo(result.health);
       loadServiceConfig(true);
       return;
     }
     const message = (result && result.error) || '无法连接本地服务';
     setStatus(els.serviceStatus, message, 'err');
+    setServiceRunning(false, '服务未运行');
   });
 
   let expanded = {};
@@ -391,6 +472,85 @@
     expanded[record.key] = pre;
   }
 
+  function summarySite(record) {
+    // 旧记录可能没有 site 字段，key 前缀最可靠
+    if (String(record.key || '').startsWith('vsa:summary:yt:')) return 'youtube';
+    if (record.site === 'youtube') return 'youtube';
+    return 'bilibili';
+  }
+
+  function createSummaryItem(record) {
+    const item = document.createElement('div');
+    item.className = 'summary-item';
+
+    const head = document.createElement('div');
+    head.className = 'summary-item-head';
+
+    const title = document.createElement('div');
+    title.className = 'summary-title';
+    title.textContent = record.title || '未命名视频';
+    title.title = record.title || '';
+
+    const meta = document.createElement('div');
+    meta.className = 'summary-meta';
+    const site = summarySite(record) === 'youtube' ? 'YouTube' : 'B站';
+    meta.textContent = (record.mode === 'detailed' ? '详细 · ' : '') +
+      site + ' · ' + (record.videoId || record.bvid || '') + ' · ' +
+      record.chars + ' 字 · ' + formatDate(record.createdAt);
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'icon-btn';
+    toggle.textContent = '查看';
+    toggle.addEventListener('click', () => togglePreview(record, item));
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'icon-btn';
+    remove.textContent = '删除';
+    remove.addEventListener('click', async () => {
+      await chrome.storage.local.remove(record.key);
+      refreshSummaries();
+    });
+
+    head.appendChild(title);
+    head.appendChild(meta);
+    head.appendChild(toggle);
+    head.appendChild(remove);
+    item.appendChild(head);
+    return item;
+  }
+
+  function createSummaryGroup(title, records) {
+    const group = document.createElement('section');
+    group.className = 'summary-group';
+
+    const head = document.createElement('div');
+    head.className = 'summary-group-head';
+    const label = document.createElement('span');
+    label.className = 'summary-group-title';
+    label.textContent = title;
+    const count = document.createElement('span');
+    count.className = 'summary-group-count';
+    count.textContent = records.length + ' 条';
+    head.appendChild(label);
+    head.appendChild(count);
+    group.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'summary-group-list';
+    if (!records.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '还没有 ' + title + ' 总结。';
+      list.appendChild(empty);
+    } else {
+      records.forEach((record) => list.appendChild(createSummaryItem(record)));
+    }
+    group.appendChild(list);
+    return group;
+  }
+
   async function refreshSummaries() {
     const result = await sendMessage({ type: 'LIST_SUMMARIES' });
     if (!result || !result.ok) {
@@ -404,55 +564,13 @@
     expanded = {};
     els.summaryList.innerHTML = '';
 
-    if (!records.length) {
-      const empty = document.createElement('div');
-      empty.className = 'empty';
-      empty.textContent = '还没有保存的总结。生成总结后才会在这里出现。';
-      els.summaryList.appendChild(empty);
-      return;
-    }
-
+    const groups = { bilibili: [], youtube: [] };
     records.forEach((record) => {
-      const item = document.createElement('div');
-      item.className = 'summary-item';
-
-      const head = document.createElement('div');
-      head.className = 'summary-item-head';
-
-      const title = document.createElement('div');
-      title.className = 'summary-title';
-      title.textContent = record.title || '未命名视频';
-      title.title = record.title || '';
-
-      const meta = document.createElement('div');
-      meta.className = 'summary-meta';
-      const site = record.site === 'youtube' ? 'YouTube' : 'B站';
-      meta.textContent = (record.mode === 'detailed' ? '详细 · ' : '') +
-        site + ' · ' + (record.videoId || record.bvid || '') + ' · ' +
-        record.chars + ' 字 · ' + formatDate(record.createdAt);
-
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'icon-btn';
-      toggle.textContent = '查看';
-      toggle.addEventListener('click', () => togglePreview(record, item));
-
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'icon-btn';
-      remove.textContent = '删除';
-      remove.addEventListener('click', async () => {
-        await chrome.storage.local.remove(record.key);
-        refreshSummaries();
-      });
-
-      head.appendChild(title);
-      head.appendChild(meta);
-      head.appendChild(toggle);
-      head.appendChild(remove);
-      item.appendChild(head);
-      els.summaryList.appendChild(item);
+      groups[summarySite(record)].push(record);
     });
+
+    els.summaryList.appendChild(createSummaryGroup('B 站', groups.bilibili));
+    els.summaryList.appendChild(createSummaryGroup('YouTube', groups.youtube));
   }
 
   els.clearSummaries.addEventListener('click', async () => {
@@ -468,7 +586,7 @@
 
   loadSettings().then(() => {
     refreshSummaries();
-    loadServiceConfig(true);
+    detectService();
   });
   const versionEl = document.getElementById('ext-version');
   if (versionEl) {

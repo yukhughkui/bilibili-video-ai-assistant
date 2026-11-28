@@ -5,6 +5,7 @@
  *   GET  {serviceUrl}/health          -> { ok, model, device, model_path, temp_dir }
  *   POST {serviceUrl}/jobs            -> { job_id }   请求体 { audio_url, referer, title }
  *   GET  {serviceUrl}/jobs/{job_id}   -> { status, stage, progress, text, error, duration, elapsed }
+ *   POST {serviceUrl}/shutdown        -> { ok }       仅本机/扩展来源，任务中返回 BUSY
  *
  * 转写产生的音频与中间文件全部在本地服务侧完成并在任务结束后立即删除；
  * 扩展只接收最终文本，且只保存在当前页面内存里，不写入磁盘。
@@ -121,6 +122,28 @@ export async function setServiceConfig(settings, patch) {
     throw error;
   }
   return data.config;
+}
+
+export async function stopService(settings) {
+  const serviceUrl = normalizeServiceUrl(settings);
+  let response;
+  try {
+    response = await fetch(`${serviceUrl}/shutdown`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(8000)
+    });
+  } catch (err) {
+    throw networkError(serviceUrl, err);
+  }
+  const data = await readJson(response);
+  if (!response.ok || !data || data.ok !== true) {
+    const error = new Error((data && data.error) || `停止本地服务失败（HTTP ${response.status}）`);
+    error.code = (data && data.code) || 'STOP_FAILED';
+    throw error;
+  }
+  return data;
 }
 
 export async function getServiceStats(settings) {

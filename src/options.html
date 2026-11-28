@@ -66,9 +66,11 @@
       <div class="row">
         <button type="button" id="check-service" class="btn">检测服务</button>
         <button type="button" id="launch-service" class="btn">启动本地服务</button>
+        <button type="button" id="stop-service" class="btn" disabled title="先检测或启动本地服务，确认运行后可停止">停止本地服务</button>
         <span id="service-status" class="status"></span>
       </div>
       <div id="launch-status" class="status"></div>
+      <div id="stop-status" class="status"></div>
       <div id="service-info" class="info-grid" hidden></div>
 
       <div class="config-box">
@@ -121,7 +123,7 @@
         <h2>本地保存的总结</h2>
         <span id="storage-size" class="tag soft">—</span>
       </div>
-      <p class="desc">只保存总结文本，不保存音频、字幕和转写原稿。默认最多保留 50 条，存放于浏览器扩展本地存储，可随时删除。详细模式的总结体积明显更大，如果介意存储占用，可以随时删除或清空。</p>
+      <p class="desc">只保存总结文本，不保存音频、字幕和转写原稿。默认最多保留 50 条，按 B 站 / YouTube 分组显示，存放于浏览器扩展本地存储，可随时删除。详细模式的总结体积明显更大，如果介意存储占用，可以随时删除或清空。</p>
       <div id="summary-list" class="summary-list"></div>
       <div class="row">
         <button type="button" id="clear-summaries" class="btn danger">清空全部总结</button>
