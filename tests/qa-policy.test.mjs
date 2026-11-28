@@ -9,7 +9,8 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const code = fs.readFileSync(path.join(root, 'src/lib/core.js'), 'utf8');
+const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+const code = read('src/lib/core.js');
 
 const sandbox = {};
 vm.createContext(sandbox);
@@ -85,5 +86,11 @@ const expandMessages = CORE.buildExpandMessages({
 assert.ok(expandMessages[0].content.includes('[01:00–02:00]'));
 assert.equal(expandMessages.at(-1).content, '展开');
 pass('展开携带时间段与历史消息');
+
+const content = read('src/content.js');
+assert.match(content, /字幕优先，可补充知识/);
+assert.doesNotMatch(content, /只依据字幕回答/);
+assert.doesNotMatch(content, /基于字幕内容回答/);
+pass('面板底部与问答区文案与新的问答策略一致');
 
 console.log(`\n${passed} passed`);

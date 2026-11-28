@@ -151,4 +151,52 @@ await assert.rejects(
 );
 pass('401 错误同时给出提示与原始错误');
 
+// 10. 内容审核拒绝（Content Exists Risk）不能被误报成参数错误
+globalThis.__nextResponse = json({
+  error: {
+    message: 'Content Exists Risk (request_id: 0ddf5159-b0de-4957-9d97-dc7a1f73ca5)',
+    type: 'invalid_request_error',
+    code: 'invalid_request_error'
+  }
+}, 400);
+await assert.rejects(
+  () => streamChat({ ...base, onDelta: () => {} }),
+  (err) => {
+    assert.equal(err.code, 'CONTENT_RISK');
+    assert.match(err.message, /内容审核/);
+    assert.match(err.message, /不是模型名称或参数错误/);
+    assert.match(err.message, /request_id: 0ddf5159-b0de-4957-9d97-dc7a1f73ca5/);
+    assert.match(err.message, /更中性/);
+    assert.match(err.message, /更换模型或服务商/);
+    assert.doesNotMatch(err.message, /请检查模型名称或输入内容/);
+    return true;
+  }
+);
+pass('内容审核拒绝单独提示并附 request_id');
+
+// 11. HTTP 200 但错误体里是内容审核，也要识别
+globalThis.__nextResponse = json({ error: { message: 'Content Exists Risk (request_id: abc-123)' } });
+await assert.rejects(
+  () => streamChat({ ...base, onDelta: () => {} }),
+  (err) => {
+    assert.equal(err.code, 'CONTENT_RISK');
+    assert.match(err.message, /request_id: abc-123/);
+    return true;
+  }
+);
+pass('200 + 内容审核错误体同样单独提示');
+
+// 12. 普通 400 仍保持原来的参数错误提示
+globalThis.__nextResponse = json({ error: { message: 'Model Not Exist', code: 'model_not_found' } }, 400);
+await assert.rejects(
+  () => streamChat({ ...base, onDelta: () => {} }),
+  (err) => {
+    assert.equal(err.code, 'API_ERROR');
+    assert.match(err.message, /请求参数有误/);
+    assert.match(err.message, /Model Not Exist/);
+    return true;
+  }
+);
+pass('普通 400 仍提示检查参数与模型名');
+
 console.log(`ALL ${passed} TESTS PASSED`);

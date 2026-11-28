@@ -9,6 +9,29 @@
 const API_BASE = 'https://api.deepseek.com';
 const TIMEOUT_MESSAGE = 'DeepSeek 响应超时，请稍后重试。';
 
+/** 从错误详情里提取 DeepSeek 的 request_id，便于用户反馈问题 */
+function extractRequestId(detail) {
+  const match = String(detail || '').match(/request[_ ]?id\s*[:：]\s*([0-9a-zA-Z-]+)/i);
+  return match ? match[1] : '';
+}
+
+/** DeepSeek 内容审核拒绝（Content Exists Risk），不是参数或模型名错误。只识别并提示，不改写问题、不重试绕过。 */
+function isContentRisk(detail, code) {
+  const text = String(detail || '') + ' ' + String(code || '');
+  return /content\s*exists\s*risk/i.test(text) || /content[_\s-]?risk/i.test(text);
+}
+
+function contentRiskError(detail) {
+  const requestId = extractRequestId(detail);
+  const message =
+    'DeepSeek 内容审核拒绝了这次请求，不是模型名称或参数错误。' +
+    '请换一种更中性的问法；如果生成总结时也报同样的错，说明是字幕内容触发审核，可以尝试更换模型或服务商。' +
+    (requestId ? `（request_id: ${requestId}）` : '');
+  const error = new Error(message);
+  error.code = 'CONTENT_RISK';
+  return error;
+}
+
 function friendlyStatusError(status, detail, code) {
   const table = {
     400: '请求参数有误，请检查模型名称或输入内容。',
@@ -54,6 +77,7 @@ function apiFailureFromBody(data) {
   if (error && typeof error === 'object') {
     const message = String(error.message || '未知错误').trim();
     const code = String(error.code || error.type || '').trim();
+    if (isContentRisk(message, code)) return contentRiskError(message);
     const suffix = code && !message.includes(code) ? `（code: ${code}）` : '';
     const failure = new Error(`DeepSeek 返回错误：${message}${suffix}`);
     failure.code = 'API_ERROR';
@@ -101,6 +125,7 @@ async function requestChat({ apiKey, model, messages, temperature, stream, maxTo
 
   if (!response.ok) {
     const { detail, code } = await readErrorPayload(response);
+    if (isContentRisk(detail, code)) throw contentRiskError(detail);
     const error = new Error(friendlyStatusError(response.status, detail, code));
     error.status = response.status;
     error.code = response.status === 401 ? 'BAD_KEY' : 'API_ERROR';

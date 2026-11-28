@@ -446,7 +446,7 @@
           <div class="section">
             <div class="section-head">
               <span>就视频提问</span>
-              <span class="section-hint" id="qa-hint">基于字幕内容回答</span>
+              <span class="section-hint" id="qa-hint">字幕优先，可补充知识</span>
             </div>
             <div class="chips" id="chips"></div>
             <div class="chat" id="chat"></div>
@@ -456,7 +456,7 @@
           <textarea id="input" rows="1" placeholder="先读取字幕，再向这个视频提问…"></textarea>
           <button type="submit" class="btn primary send" id="btn-send">发送</button>
         </form>
-        <div class="foot">只依据字幕回答，可能有识别误差 · 音频转写中间文件自动清理</div>
+        <div class="foot">字幕优先，可补充知识 · 可能有识别误差 · 音频转写中间文件自动清理</div>
         <div class="qs-layer" id="qs-layer" hidden></div>
         <div class="expand-layer" id="expand-layer" hidden>
           <div class="expand-box">
@@ -603,7 +603,7 @@
     els.videoTitle.textContent = state.title || (state.loading ? '正在读取视频信息…' : '未命名视频');
     els.videoMeta.textContent = buildMetaText();
     els.summaryHint.textContent = summaryStageLabel();
-    els.qaHint.textContent = state.qaStreaming ? '正在回答…' : '基于字幕内容回答';
+    els.qaHint.textContent = state.qaStreaming ? '正在回答…' : '字幕优先，可补充知识';
   }
 
   function buildMetaText() {
